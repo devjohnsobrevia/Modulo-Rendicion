@@ -1,0 +1,974 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neumann · Rendiciones de Cuenta</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            neumann: {
+              orange: '#E88700',
+              orangeHover: '#D07700',
+              amber: '#F59E0B',
+              tint: '#FFF6E8',
+              black: '#0D0D0D',
+              graphite: '#1C1F22',
+              elevated: '#24282C',
+              paper: '#F4F5F7',
+              borderLight: '#E2E5E9',
+              borderDark: '#2E3338',
+              ink: '#14171A',
+              muted: '#4B5563',
+              silver: '#D1D5DB',
+              steel: '#3B6E8C',
+              control: '#2E7D5B'
+            }
+          },
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+            body: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+  <?!= include('Styles'); ?>
+</head>
+<body class="min-h-screen antialiased selection:bg-[#E88700]/25">
+
+  <!-- Overlay de Carga -->
+  <div id="loadingOverlay" class="fixed inset-0 z-50 bg-[#0D0D0D]/85 backdrop-blur-sm flex flex-col items-center justify-center gap-4 no-print">
+    <div class="w-10 h-10 rounded-full border-2 border-[#E88700]/25 border-t-[#E88700] animate-spin"></div>
+    <p id="loadingText" class="text-xs font-semibold uppercase tracking-wider text-neutral-200">Cargando módulo de rendiciones...</p>
+  </div>
+
+  <!-- Toast de Notificación -->
+  <div id="copyToast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-[4px] bg-[#2E7D5B] text-white text-xs font-semibold border border-white/10 shadow-lg no-print">
+    <span id="copyToastMsg">Operación realizada</span>
+  </div>
+
+  <div class="min-h-screen flex flex-col lg:flex-row">
+
+    <!-- Sidebar Izquierdo -->
+    <aside class="no-print neumann-sidebar w-full lg:w-64 lg:sticky lg:top-0 lg:h-screen flex flex-col justify-between p-5 gap-6 shrink-0 z-20 overflow-y-auto">
+      <div class="space-y-6">
+        <!-- Logo Neumann -->
+        <div class="pb-4 border-b border-[#E2E5E9] dark:border-[#2E3338] flex items-center justify-between gap-2">
+          <div class="flex items-center">
+            <img id="logoDark" alt="Neumann" class="max-h-11 rounded-[4px] object-contain hidden" />
+            <img id="logoLight" alt="Neumann" class="max-h-10 object-contain mix-blend-multiply hidden" />
+            <div id="logoFallback" class="hidden">
+              <div class="font-display font-extrabold text-xl tracking-tight leading-none">Neumann</div>
+              <div class="text-[9px] font-semibold uppercase tracking-[0.16em] text-[#4B5563] dark:text-[#D1D5DB] mt-1">Plantas y Equipos Térmicos</div>
+            </div>
+          </div>
+          <button id="btnMobileMenu" type="button" class="lg:hidden btn-secondary px-2.5 py-1.5 text-xs font-semibold" onclick="toggleMobileNav()">Menú</button>
+        </div>
+
+        <div id="sidebarNavWrap" class="space-y-6 hidden lg:block">
+          <!-- Bloque Módulos -->
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-[0.14em] text-[#4B5563] dark:text-[#D1D5DB] mb-2.5">Módulos</p>
+            <nav class="space-y-1">
+              <button type="button" data-view="inicio" onclick="switchView('inicio')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-xs font-semibold">
+                <span>Inicio</span>
+                <span id="cnt-inicio" class="nav-cnt font-mono px-1.5 py-0.5 text-[10px] rounded-[3px]">0</span>
+              </button>
+              <button type="button" data-view="rendiciones" onclick="switchView('rendiciones')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-xs font-semibold">
+                <span>Rendiciones</span>
+                <span id="cnt-gastos-draft" class="nav-cnt font-mono px-1.5 py-0.5 text-[10px] rounded-[3px]">0</span>
+              </button>
+              <button type="button" data-view="mis-rendiciones" onclick="switchView('mis-rendiciones')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-xs font-semibold">
+                <span>Mis rendiciones</span>
+                <span id="cnt-mis-rendiciones" class="nav-cnt font-mono px-1.5 py-0.5 text-[10px] rounded-[3px]">0</span>
+              </button>
+              <button type="button" data-view="aprobaciones" onclick="switchView('aprobaciones')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-xs font-semibold">
+                <span>Aprobaciones</span>
+                <span id="cnt-aprobaciones" class="nav-cnt font-mono px-1.5 py-0.5 text-[10px] rounded-[3px]">0</span>
+              </button>
+              <button type="button" data-view="bodega" onclick="switchView('bodega')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-xs font-semibold">
+                <span>Bodega</span>
+                <span id="cnt-bodega" class="nav-cnt font-mono px-1.5 py-0.5 text-[10px] rounded-[3px]">0</span>
+              </button>
+              <button type="button" data-view="informes" onclick="switchView('informes')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-xs font-semibold">
+                <span>Informes</span>
+                <span id="cnt-informes" class="nav-cnt font-mono px-1.5 py-0.5 text-[10px] rounded-[3px]">0</span>
+              </button>
+              <button type="button" data-view="configuracion" onclick="switchView('configuracion')" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-xs font-semibold">
+                <span>Configuración</span>
+                <span id="cnt-config" class="nav-cnt font-mono px-1.5 py-0.5 text-[10px] rounded-[3px]">OK</span>
+              </button>
+            </nav>
+          </div>
+
+          <!-- Selector Único de Apariencia -->
+          <div>
+            <p class="text-[10px] font-bold uppercase tracking-[0.14em] text-[#4B5563] dark:text-[#D1D5DB] mb-2">Apariencia</p>
+            <div class="grid grid-cols-2 gap-1 p-1 rounded-[4px] bg-[#FFFFFF] dark:bg-[#0D0D0D] border border-[#E2E5E9] dark:border-[#2E3338]">
+              <button id="themeBtnDark" type="button" onclick="setTheme('dark')" class="py-1.5 text-xs font-semibold rounded-[3px]">Oscuro</button>
+              <button id="themeBtnLight" type="button" onclick="setTheme('light')" class="py-1.5 text-xs font-semibold rounded-[3px]">Claro</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Estado de Conexión y Refresco -->
+      <div class="pt-4 border-t border-[#E2E5E9] dark:border-[#2E3338] space-y-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-[#2E7D5B] shrink-0"></span>
+            <span class="text-[11px] font-mono font-bold truncate">680_RENDICIONES</span>
+          </div>
+          <p class="text-[10px] font-mono text-[#4B5563] dark:text-[#D1D5DB]">Act.: <span id="lastUpdatedLabel">--/--/---- --:--</span></p>
+        </div>
+        <button type="button" onclick="refreshAllData(true)" class="btn-secondary w-full py-2 px-3 text-xs font-semibold flex items-center justify-center gap-2">
+          <span class="text-[#E88700] font-bold">↻</span>
+          <span>Actualizar datos</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 min-w-0 w-full p-5 sm:p-7 lg:p-9 space-y-7">
+
+      <!-- Encabezado de Impresión (.print-only) -->
+      <div class="print-only border-b-2 border-[#E88700] pb-4 mb-4">
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex items-center gap-4">
+            <img id="printLogoImg" alt="Neumann" class="h-11 object-contain" />
+            <div>
+              <div class="text-xs font-bold uppercase tracking-wider text-[#E88700]">Neumann — Plantas y Equipos Térmicos</div>
+              <h2 id="printTitle" class="text-xl font-bold text-[#14171A]">Informe de Rendición de Cuenta</h2>
+              <p id="printMeta" class="text-xs text-[#4B5563]"></p>
+            </div>
+          </div>
+          <div class="text-right">
+            <div class="text-[10px] uppercase tracking-wider text-[#4B5563]">Fecha emisión</div>
+            <div id="printFecha" class="font-mono text-xs font-bold text-[#14171A]"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Header de Vista -->
+      <header class="no-print pb-5 border-b border-[#E2E5E9] dark:border-[#2E3338] flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2 mb-1.5">
+            <span class="w-4 h-[2px] bg-[#E88700]"></span>
+            <span id="viewCategory" class="text-[11px] font-bold uppercase tracking-[0.14em] text-[#E88700]">GESTIÓN FINANCIERA</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <h1 id="viewTitle" class="text-2xl sm:text-[28px] font-bold tracking-tight leading-tight">Inicio · Rendiciones</h1>
+            <span id="viewBadge" class="px-2 py-0.5 rounded-[3px] text-[11px] font-bold uppercase tracking-wider border border-[#E88700]/30 bg-[#E88700]/10 text-[#E88700]">OPERATIVO</span>
+          </div>
+          <p id="viewSubtitle" class="text-xs sm:text-sm text-[#4B5563] dark:text-[#D1D5DB] mt-1">Control integral de rendiciones de cuenta, respaldos, imputación por proyecto y recepción en bodega.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button type="button" onclick="startNewRendicion()" class="btn-secondary px-3.5 py-2 text-xs font-semibold">+ Nueva rendición</button>
+          <button type="button" onclick="printReport()" class="btn-secondary px-3.5 py-2 text-xs font-semibold">Imprimir / PDF</button>
+          <button type="button" onclick="exportActiveCsv()" class="btn-primary px-3.5 py-2 text-xs font-semibold">Exportar CSV</button>
+        </div>
+      </header>
+
+      <!-- Alerta de configuración pendiente si aplica -->
+      <div id="configAlertBanner" class="hidden no-print neumann-panel p-4 border-l-4 border-l-[#E88700] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="text-xs space-y-1">
+          <div class="font-bold text-[#E88700] uppercase tracking-wider">Atención de configuración inicial</div>
+          <p id="configAlertText" class="text-[#4B5563] dark:text-[#D1D5DB]"></p>
+        </div>
+        <button type="button" onclick="switchView('configuracion')" class="btn-primary px-3 py-1.5 text-xs font-semibold shrink-0">Ir a Configuración</button>
+      </div>
+
+      <!-- ==================== VISTA 1: INICIO ==================== -->
+      <section id="view-inicio" class="view-section space-y-7">
+        <!-- KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div class="kpi-card kpi-primary p-5">
+            <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#4B5563] dark:text-[#D1D5DB]">Total Rendido Acumulado</div>
+            <div id="kpiTotalRendido" class="kpi-value text-[#E88700] mt-2">$ 0</div>
+            <div id="kpiTotalSub" class="text-[11px] text-[#4B5563] dark:text-[#D1D5DB] mt-1 font-mono">0 informes registrados</div>
+          </div>
+          <div class="kpi-card p-5">
+            <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#4B5563] dark:text-[#D1D5DB]">Pendientes de Aprobación</div>
+            <div id="kpiPendAprob" class="kpi-value mt-2">0</div>
+            <div id="kpiPendAprobMonto" class="text-[11px] text-[#3B6E8C] mt-1 font-mono">$ 0 por revisar</div>
+          </div>
+          <div class="kpi-card p-5">
+            <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#4B5563] dark:text-[#D1D5DB]">Aprobadas</div>
+            <div id="kpiAprobadas" class="kpi-value text-[#2E7D5B] mt-2">0</div>
+            <div id="kpiAprobadasMonto" class="text-[11px] text-[#4B5563] dark:text-[#D1D5DB] mt-1 font-mono">$ 0 aprobados</div>
+          </div>
+          <div class="kpi-card p-5">
+            <div class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#4B5563] dark:text-[#D1D5DB]">Bodega Pendiente</div>
+            <div id="kpiBodegaPend" class="kpi-value mt-2">0</div>
+            <div class="text-[11px] text-[#4B5563] dark:text-[#D1D5DB] mt-1 font-mono">Recepciones por validar</div>
+          </div>
+        </div>
+
+        <!-- Gráficos ECharts -->
+        <div class="grid grid-cols-1 xl:grid-cols-3 gap-5 no-print">
+          <div class="neumann-panel p-5 xl:col-span-2">
+            <div class="flex items-center justify-between pb-3 mb-4 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+              <div>
+                <h3 class="text-sm font-bold">Monto Rendido por Proyecto</h3>
+                <p class="text-[11px] text-[#4B5563] dark:text-[#D1D5DB]">Top proyectos según imputación en 681_DETALLE_RENDICION</p>
+              </div>
+              <span class="text-[10px] font-mono uppercase px-2 py-0.5 rounded-[3px] border border-[#3B6E8C]/30 text-[#3B6E8C]">CLP</span>
+            </div>
+            <div id="chartProyecto" class="w-full h-72"></div>
+          </div>
+
+          <div class="neumann-panel p-5">
+            <div class="flex items-center justify-between pb-3 mb-4 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+              <div>
+                <h3 class="text-sm font-bold">Estado de Informes</h3>
+                <p class="text-[11px] text-[#4B5563] dark:text-[#D1D5DB]">Distribución por flujo de aprobación</p>
+              </div>
+            </div>
+            <div id="chartEstado" class="w-full h-72"></div>
+          </div>
+        </div>
+
+        <!-- Tabla Recientes -->
+        <div class="neumann-panel overflow-hidden">
+          <div class="p-4 border-b border-[#E2E5E9] dark:border-[#2E3338] flex items-center justify-between">
+            <h3 class="text-sm font-bold">Últimos Informes de Rendición</h3>
+            <button type="button" onclick="switchView('mis-rendiciones')" class="text-xs font-semibold text-[#E88700] hover:text-[#D07700]">Ver todos →</button>
+          </div>
+          <div class="table-scroll">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-[#F4F5F7] dark:bg-[#0D0D0D] sticky top-0 z-10 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                <tr class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#4B5563] dark:text-[#D1D5DB]">
+                  <th class="px-4 py-3">Folio</th>
+                  <th class="px-4 py-3">Fecha</th>
+                  <th class="px-4 py-3">Trabajador</th>
+                  <th class="px-4 py-3">Tipo</th>
+                  <th class="px-4 py-3 text-right">Gastos</th>
+                  <th class="px-4 py-3 text-right">Total</th>
+                  <th class="px-4 py-3">Estado</th>
+                  <th class="px-4 py-3 no-print">Acción</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyInicioRecientes" class="divide-y divide-[#E2E5E9] dark:divide-[#2E3338] text-xs"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VISTA 2: RENDICIONES (WIZARD 6 PASOS) ==================== -->
+      <section id="view-rendiciones" class="view-section hidden space-y-6">
+
+        <!-- Stepper 1-6 + Estado del Borrador -->
+        <div class="neumann-panel p-4 sm:p-5 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+            <div class="flex items-center gap-3">
+              <span class="text-xs font-mono font-bold px-2 py-0.5 rounded-[3px] bg-[#E88700]/15 text-[#E88700] border border-[#E88700]/30" id="wizFolioBadge">NUEVO BORRADOR</span>
+              <span class="text-xs text-[#4B5563] dark:text-[#D1D5DB]" id="wizResumenMini">0 gastos · $ 0</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span id="wizEstadoBadge" class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase tracking-wider border border-[#3B6E8C]/30 text-[#3B6E8C]">BORRADOR</span>
+              <button type="button" onclick="startNewRendicion()" class="btn-secondary px-2.5 py-1 text-[11px] font-semibold">Reiniciar</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2" id="wizStepper">
+            <button type="button" onclick="goToStep(1)" data-step="1" class="step-pill text-left p-2.5 rounded-[4px] border text-xs flex items-center gap-2">
+              <span class="step-num w-6 h-6 rounded-full flex items-center justify-center font-mono font-bold text-[11px] shrink-0">1</span>
+              <span class="font-semibold leading-tight">Nueva Rendición</span>
+            </button>
+            <button type="button" onclick="goToStep(2)" data-step="2" class="step-pill text-left p-2.5 rounded-[4px] border text-xs flex items-center gap-2">
+              <span class="step-num w-6 h-6 rounded-full flex items-center justify-center font-mono font-bold text-[11px] shrink-0">2</span>
+              <span class="font-semibold leading-tight">Documento y Respaldo</span>
+            </button>
+            <button type="button" onclick="goToStep(3)" data-step="3" class="step-pill text-left p-2.5 rounded-[4px] border text-xs flex items-center gap-2">
+              <span class="step-num w-6 h-6 rounded-full flex items-center justify-center font-mono font-bold text-[11px] shrink-0">3</span>
+              <span class="font-semibold leading-tight">Imputación</span>
+            </button>
+            <button type="button" onclick="goToStep(4)" data-step="4" class="step-pill text-left p-2.5 rounded-[4px] border text-xs flex items-center gap-2">
+              <span class="step-num w-6 h-6 rounded-full flex items-center justify-center font-mono font-bold text-[11px] shrink-0">4</span>
+              <span class="font-semibold leading-tight">Bodega</span>
+            </button>
+            <button type="button" onclick="goToStep(5)" data-step="5" class="step-pill text-left p-2.5 rounded-[4px] border text-xs flex items-center gap-2">
+              <span class="step-num w-6 h-6 rounded-full flex items-center justify-center font-mono font-bold text-[11px] shrink-0">5</span>
+              <span class="font-semibold leading-tight">Resumen y Firma</span>
+            </button>
+            <button type="button" onclick="goToStep(6)" data-step="6" class="step-pill text-left p-2.5 rounded-[4px] border text-xs flex items-center gap-2">
+              <span class="step-num w-6 h-6 rounded-full flex items-center justify-center font-mono font-bold text-[11px] shrink-0">6</span>
+              <span class="font-semibold leading-tight">Informe y Aprobación</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <!-- Columna Principal del Wizard -->
+          <div class="xl:col-span-8 space-y-6">
+
+            <!-- PASO 1: NUEVA RENDICIÓN -->
+            <div id="step-panel-1" class="step-panel neumann-panel p-5 sm:p-6 space-y-5">
+              <div class="flex items-center gap-3 pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                <span class="w-7 h-7 rounded-full bg-[#E88700] text-white font-mono font-bold text-sm flex items-center justify-center">1</span>
+                <div>
+                  <h2 class="text-base font-bold uppercase tracking-wide">Nueva Rendición</h2>
+                  <p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">Datos generales de cabecera (680_INFORME_RENDICION)</p>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="sm:col-span-2">
+                  <label class="neumann-label">Trabajador *</label>
+                  <select id="w1Trabajador" class="neumann-input" onchange="onSelectTrabajadorWizard()"></select>
+                  <p id="w1TrabajadorInfo" class="text-[11px] font-mono text-[#4B5563] dark:text-[#D1D5DB] mt-1"></p>
+                </div>
+
+                <div>
+                  <label class="neumann-label">Fecha *</label>
+                  <input id="w1Fecha" type="date" class="neumann-input font-mono" />
+                </div>
+
+                <div>
+                  <label class="neumann-label">Fondo asignado (CLP)</label>
+                  <input id="w1FondoAsig" type="number" min="0" step="1" placeholder="Ej: 200000" class="neumann-input font-mono" />
+                </div>
+
+                <div class="sm:col-span-2">
+                  <label class="neumann-label">Tipo de rendición *</label>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <label class="neumann-subpanel p-3 flex items-center gap-2.5 cursor-pointer text-xs font-semibold">
+                      <input type="radio" name="w1Tipo" value="FONDO FIJO" class="accent-[#E88700]" onchange="onTipoRendicionChange()" />
+                      <span>Fondo fijo</span>
+                    </label>
+                    <label class="neumann-subpanel p-3 flex items-center gap-2.5 cursor-pointer text-xs font-semibold">
+                      <input type="radio" name="w1Tipo" value="FONDO POR RENDIR" class="accent-[#E88700]" checked onchange="onTipoRendicionChange()" />
+                      <span>Fondo por rendir</span>
+                    </label>
+                    <label class="neumann-subpanel p-3 flex items-center gap-2.5 cursor-pointer text-xs font-semibold">
+                      <input type="radio" name="w1Tipo" value="REEMBOLSO" class="accent-[#E88700]" onchange="onTipoRendicionChange()" />
+                      <span>Reembolso</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="sm:col-span-2">
+                  <label class="neumann-label">Observaciones generales</label>
+                  <textarea id="w1Obs" rows="2" placeholder="Motivo general del viaje, obra o caja chica..." class="neumann-input"></textarea>
+                </div>
+              </div>
+
+              <div class="pt-3 border-t border-[#E2E5E9] dark:border-[#2E3338] flex flex-wrap justify-between gap-2">
+                <button type="button" onclick="goToStep(5)" class="btn-secondary px-4 py-2 text-xs font-semibold">Ir a Resumen y Firma</button>
+                <button type="button" onclick="beginAddExpense()" class="btn-primary px-5 py-2.5 text-xs font-bold">+ Agregar gasto</button>
+              </div>
+            </div>
+
+            <!-- PASO 2: DOCUMENTO Y RESPALDO -->
+            <div id="step-panel-2" class="step-panel hidden neumann-panel p-5 sm:p-6 space-y-5">
+              <div class="flex items-center justify-between pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                <div class="flex items-center gap-3">
+                  <span class="w-7 h-7 rounded-full bg-[#E88700] text-white font-mono font-bold text-sm flex items-center justify-center">2</span>
+                  <div>
+                    <h2 class="text-base font-bold uppercase tracking-wide">Documento y Respaldo</h2>
+                    <p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]" id="w2EditModeLabel">Nuevo ítem de gasto (681_DETALLE_RENDICION)</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="sm:col-span-2 relative">
+                  <label class="neumann-label">Proveedor * (550_PROVEEDORES)</label>
+                  <input id="w2ProveedorSearch" type="text" autocomplete="off" placeholder="Buscar por RUT, razón social o fantasía..." class="neumann-input" oninput="onSearchProveedor(this.value)" onfocus="onSearchProveedor(this.value)" />
+                  <div id="w2ProveedorResults" class="autocomplete-list hidden"></div>
+                  <div id="w2ProveedorSelected" class="text-[11px] font-mono text-[#2E7D5B] mt-1"></div>
+                </div>
+
+                <div>
+                  <label class="neumann-label">Tipo de documento *</label>
+                  <select id="w2TipoDoc" class="neumann-input">
+                    <option value="">Seleccionar...</option>
+                    <option value="BOLETA">BOLETA</option>
+                    <option value="FACTURA">FACTURA</option>
+                    <option value="RECIBO">RECIBO</option>
+                    <option value="PEAJE">PEAJE</option>
+                    <option value="VALE">VALE</option>
+                    <option value="OTRO">OTRO</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="neumann-label">Número de documento *</label>
+                  <input id="w2NumDoc" type="text" placeholder="Ej: 148388951" class="neumann-input font-mono" />
+                </div>
+
+                <div>
+                  <label class="neumann-label">Monto (CLP) *</label>
+                  <input id="w2Monto" type="number" min="1" step="1" placeholder="Ej: 24000" class="neumann-input font-mono" />
+                </div>
+
+                <div>
+                  <label class="neumann-label">Fecha documento *</label>
+                  <input id="w2FechaDoc" type="date" class="neumann-input font-mono" />
+                </div>
+
+                <div class="sm:col-span-2">
+                  <label class="neumann-label">Forma de pago *</label>
+                  <select id="w2FormaPago" class="neumann-input">
+                    <option value="">Seleccionar...</option>
+                    <option value="EFECTIVO">EFECTIVO</option>
+                    <option value="TRANSFERENCIA">TRANSFERENCIA</option>
+                    <option value="TARJETA DÉBITO">TARJETA DÉBITO</option>
+                    <option value="TARJETA CRÉDITO">TARJETA CRÉDITO</option>
+                    <option value="TARJETA CORPORATIVA">TARJETA CORPORATIVA</option>
+                    <option value="OTRO">OTRO</option>
+                  </select>
+                </div>
+
+                <div class="sm:col-span-2">
+                  <label class="neumann-label">Motivo *</label>
+                  <textarea id="w2Motivo" rows="2" placeholder="Describe brevemente el motivo del gasto..." class="neumann-input"></textarea>
+                </div>
+
+                <div class="sm:col-span-2">
+                  <label class="neumann-label">Adjuntar foto del respaldo *</label>
+                  <div class="neumann-subpanel p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                      <label class="btn-secondary px-3 py-1.5 text-xs font-semibold cursor-pointer inline-block">
+                        <span>Adjuntar foto...</span>
+                        <input id="w2FotoInput" type="file" accept="image/*" class="hidden" onchange="onSelectFotoDocumento(this)" />
+                      </label>
+                      <span id="w2FotoStatus" class="text-[11px] font-mono text-[#4B5563] dark:text-[#D1D5DB]">Sin archivo seleccionado</span>
+                    </div>
+                    <img id="w2FotoPreview" alt="Vista previa respaldo" class="hidden h-14 w-20 object-cover rounded-[4px] border border-[#E2E5E9] dark:border-[#2E3338] cursor-pointer" onclick="previewCurrentDocPhoto()" />
+                  </div>
+                </div>
+
+                <div class="sm:col-span-2">
+                  <div class="p-3 rounded-[4px] border border-[#E88700]/30 bg-[#FFF6E8] dark:bg-[#E88700]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <span class="text-xs font-bold">¿Requiere recepción de bodega? *</span>
+                    <div class="flex items-center gap-5 text-xs font-semibold">
+                      <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="radio" name="w2ReqBodega" value="SI" class="accent-[#E88700]" onchange="onReqBodegaChange()" />
+                        <span>Sí</span>
+                      </label>
+                      <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="radio" name="w2ReqBodega" value="NO" class="accent-[#E88700]" checked onchange="onReqBodegaChange()" />
+                        <span>No</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="pt-3 border-t border-[#E2E5E9] dark:border-[#2E3338] flex justify-between gap-2">
+                <button type="button" onclick="goToStep(1)" class="btn-secondary px-4 py-2 text-xs font-semibold">← Volver al Paso 1</button>
+                <button type="button" onclick="validateStep2AndNext()" class="btn-primary px-5 py-2 text-xs font-bold">Continuar a Imputación →</button>
+              </div>
+            </div>
+
+            <!-- PASO 3: IMPUTACIÓN -->
+            <div id="step-panel-3" class="step-panel hidden neumann-panel p-5 sm:p-6 space-y-5">
+              <div class="flex items-center gap-3 pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                <span class="w-7 h-7 rounded-full bg-[#E88700] text-white font-mono font-bold text-sm flex items-center justify-center">3</span>
+                <div>
+                  <h2 class="text-base font-bold uppercase tracking-wide">Imputación</h2>
+                  <p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">Cuenta contable desde 102_SUBCATEGORIAS_PRODUCTOS y centros desde 412_COMPONENTES</p>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="sm:col-span-2 relative">
+                  <label class="neumann-label">Producto / Categoría de gasto * (CODIGO_PRODUCTO — 100_MAESTRO_PRODUCTOS)</label>
+                  <input id="w3ProductoSearch" type="text" autocomplete="off" placeholder="Buscar por código (ej: 990207-01-0001) o descripción..." class="neumann-input" oninput="onSearchProducto(this.value, 'w3')" onfocus="onSearchProducto(this.value, 'w3')" />
+                  <div id="w3ProductoResults" class="autocomplete-list hidden"></div>
+                  <div id="w3ProductoSelected" class="text-[11px] font-mono text-[#2E7D5B] mt-1"></div>
+                </div>
+
+                <div>
+                  <label class="neumann-label">Subcategoría (102_SUBCATEGORIAS_PRODUCTOS)</label>
+                  <input id="w3Subcategoria" type="text" readonly class="neumann-input" />
+                </div>
+
+                <div>
+                  <label class="neumann-label">Cuenta sugerida *</label>
+                  <input id="w3CuentaSugerida" type="text" placeholder="Ej: 411569" class="neumann-input font-mono" />
+                  <p id="w3CuentaHint" class="text-[10px] font-mono text-[#4B5563] dark:text-[#D1D5DB] mt-1"></p>
+                </div>
+
+                <div>
+                  <label class="neumann-label">Proyecto * (411_PROYECTOS)</label>
+                  <select id="w3Proyecto" class="neumann-input"></select>
+                </div>
+
+                <div>
+                  <label class="neumann-label">Componente / Código CECO * (412_COMPONENTES)</label>
+                  <select id="w3Componente" class="neumann-input" onchange="onSelectComponente()"></select>
+                </div>
+
+                <div>
+                  <label class="neumann-label">Centro de costo (CECO)</label>
+                  <input id="w3CentroCosto" type="text" readonly class="neumann-input" />
+                </div>
+
+                <div>
+                  <label class="neumann-label">Subcentro de costo (Categoría)</label>
+                  <input id="w3SubcentroCosto" type="text" readonly class="neumann-input" />
+                </div>
+
+                <div>
+                  <label class="neumann-label">Unidad de negocio</label>
+                  <input id="w3Unidad" type="text" readonly class="neumann-input font-mono" />
+                </div>
+
+                <div>
+                  <label class="neumann-label">Subunidad de negocio</label>
+                  <input id="w3Subunidad" type="text" readonly class="neumann-input font-mono" />
+                </div>
+              </div>
+
+              <div class="pt-3 border-t border-[#E2E5E9] dark:border-[#2E3338] flex flex-wrap justify-between gap-2">
+                <button type="button" onclick="goToStep(2)" class="btn-secondary px-4 py-2 text-xs font-semibold">← Volver al Paso 2</button>
+                <div class="flex flex-wrap gap-2" id="w3ActionsWrap">
+                  <button id="btnW3GoBodega" type="button" onclick="validateStep3ToBodega()" class="hidden btn-primary px-5 py-2 text-xs font-bold">Continuar a Bodega →</button>
+                  <button id="btnW3AddAnother" type="button" onclick="saveCurrentExpenseAndContinue(true)" class="btn-secondary px-4 py-2 text-xs font-semibold">+ Guardar y agregar otro gasto</button>
+                  <button id="btnW3ToSummary" type="button" onclick="saveCurrentExpenseAndContinue(false)" class="btn-primary px-5 py-2 text-xs font-bold">Guardar gasto e ir a Resumen →</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- PASO 4: BODEGA (SI CORRESPONDE) -->
+            <div id="step-panel-4" class="step-panel hidden neumann-panel p-5 sm:p-6 space-y-5">
+              <div class="flex items-center gap-3 pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                <span class="w-7 h-7 rounded-full bg-[#E88700] text-white font-mono font-bold text-sm flex items-center justify-center">4</span>
+                <div>
+                  <h2 class="text-base font-bold uppercase tracking-wide">Bodega (Si Corresponde)</h2>
+                  <p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">Genera solicitud en 250_ENTRADA_BODEGA y 251_DET_ENTRADA_BOD</p>
+                </div>
+              </div>
+
+              <div class="p-3 rounded-[4px] border border-[#3B6E8C]/35 bg-[#3B6E8C]/10 text-xs flex items-center gap-2">
+                <span class="font-mono font-bold text-[#3B6E8C]">INFO</span>
+                <span>Este gasto requiere recepción de bodega. Agrega uno o varios productos con sus cantidades.</span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="neumann-label">Solicitud a encargado (Bodega)</label>
+                  <select id="w4Encargado" class="neumann-input"></select>
+                </div>
+                <div>
+                  <label class="neumann-label">Bodega destino</label>
+                  <select id="w4BodegaNombre" class="neumann-input">
+                    <option value="PRINCIPAL">PRINCIPAL</option>
+                    <option value="TERRENO">TERRENO</option>
+                    <option value="MANTENCION">MANTENCIÓN</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Multi-producto para bodega -->
+              <div class="neumann-subpanel p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold uppercase tracking-wider">Productos a recepcionar (CODIGO_PRODUCTO)</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                  <div class="sm:col-span-6 relative">
+                    <label class="neumann-label">Producto (100_MAESTRO_PRODUCTOS)</label>
+                    <input id="w4ProdSearch" type="text" autocomplete="off" placeholder="Buscar CODIGO_PRODUCTO o descripción..." class="neumann-input" oninput="onSearchProducto(this.value, 'w4')" onfocus="onSearchProducto(this.value, 'w4')" />
+                    <div id="w4ProdResults" class="autocomplete-list hidden"></div>
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label class="neumann-label">Cantidad</label>
+                    <input id="w4ProdCant" type="number" min="0.01" step="any" value="1" class="neumann-input font-mono" />
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label class="neumann-label">Costo Unit.</label>
+                    <input id="w4ProdCosto" type="number" min="0" step="1" placeholder="Opcional" class="neumann-input font-mono" />
+                  </div>
+                  <div class="sm:col-span-2">
+                    <button type="button" onclick="addBodegaItem()" class="btn-primary w-full py-2 text-xs font-bold">+ Añadir</button>
+                  </div>
+                </div>
+
+                <div class="table-scroll">
+                  <table class="w-full text-left border-collapse">
+                    <thead class="border-b border-[#E2E5E9] dark:border-[#2E3338] text-[10px] uppercase tracking-wider text-[#4B5563] dark:text-[#D1D5DB]">
+                      <tr>
+                        <th class="py-2 pr-2">CODIGO_PRODUCTO</th>
+                        <th class="py-2 pr-2">Descripción</th>
+                        <th class="py-2 pr-2 text-right">Cant.</th>
+                        <th class="py-2 pr-2 text-right">Costo Unit.</th>
+                        <th class="py-2 text-right">Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody id="w4ItemsTbody" class="divide-y divide-[#E2E5E9] dark:divide-[#2E3338] text-xs"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="neumann-label">Respaldo adicional bodega (opcional)</label>
+                  <div class="flex items-center gap-2">
+                    <label class="btn-secondary px-3 py-2 text-xs font-semibold cursor-pointer">
+                      <span>Adjuntar respaldo...</span>
+                      <input id="w4RespaldoInput" type="file" accept="image/*" class="hidden" onchange="onSelectRespaldoBodega(this)" />
+                    </label>
+                    <span id="w4RespaldoStatus" class="text-[11px] font-mono text-[#4B5563] dark:text-[#D1D5DB]">Sin adjunto</span>
+                  </div>
+                </div>
+                <div>
+                  <label class="neumann-label">Estado inicial de recepción</label>
+                  <select id="w4EstadoRecep" class="neumann-input">
+                    <option value="PENDIENTE">PENDIENTE (por validar en Bodega)</option>
+                    <option value="RECEPCIONADO">RECEPCIONADO</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="pt-3 border-t border-[#E2E5E9] dark:border-[#2E3338] flex flex-wrap justify-between gap-2">
+                <button type="button" onclick="goToStep(3)" class="btn-secondary px-4 py-2 text-xs font-semibold">← Volver a Imputación</button>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" onclick="saveCurrentExpenseAndContinue(true)" class="btn-secondary px-4 py-2 text-xs font-semibold">+ Guardar y agregar otro gasto</button>
+                  <button type="button" onclick="saveCurrentExpenseAndContinue(false)" class="btn-primary px-5 py-2 text-xs font-bold">Enviar a bodega y continuar →</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- PASO 5: RESUMEN Y FIRMA -->
+            <div id="step-panel-5" class="step-panel hidden neumann-panel p-5 sm:p-6 space-y-5">
+              <div class="flex items-center justify-between pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                <div class="flex items-center gap-3">
+                  <span class="w-7 h-7 rounded-full bg-[#E88700] text-white font-mono font-bold text-sm flex items-center justify-center">5</span>
+                  <div>
+                    <h2 class="text-base font-bold uppercase tracking-wide">Resumen y Firma</h2>
+                    <p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">Verifica totales, respaldos y firma del trabajador</p>
+                  </div>
+                </div>
+                <span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase tracking-wider border border-[#3B6E8C]/30 text-[#3B6E8C]" id="w5EstadoTag">BORRADOR</span>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+                <div class="md:col-span-8 neumann-subpanel p-4 space-y-2.5 text-xs">
+                  <div class="flex justify-between py-1 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                    <span class="text-[#4B5563] dark:text-[#D1D5DB]">Número de gastos</span>
+                    <span id="w5NumGastos" class="font-mono font-bold">0</span>
+                  </div>
+                  <div class="flex justify-between py-1 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                    <span class="text-[#4B5563] dark:text-[#D1D5DB]">Fondo asignado</span>
+                    <span id="w5FondoAsig" class="font-mono font-bold">$ 0</span>
+                  </div>
+                  <div class="flex justify-between py-1 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                    <span class="text-[#4B5563] dark:text-[#D1D5DB]">Total rendido</span>
+                    <span id="w5TotalRendido" class="font-mono font-bold text-[#E88700]">$ 0</span>
+                  </div>
+                  <div class="flex justify-between pt-1">
+                    <span class="font-bold">Diferencia (Fondo - Rendido)</span>
+                    <span id="w5Diferencia" class="font-mono font-bold">$ 0</span>
+                  </div>
+                </div>
+
+                <div class="md:col-span-4 neumann-subpanel p-4 flex flex-col justify-center items-center gap-2">
+                  <button type="button" onclick="openRespaldosModalCurrent()" class="btn-secondary w-full py-2.5 px-3 text-xs font-semibold">Ver respaldos adjuntos</button>
+                  <button type="button" onclick="beginAddExpense()" class="btn-secondary w-full py-2 px-3 text-xs font-semibold">+ Agregar otro gasto</button>
+                </div>
+              </div>
+
+              <!-- Firma del trabajador -->
+              <div class="space-y-2">
+                <div class="flex items-center justify-between">
+                  <label class="neumann-label mb-0">Firma del trabajador *</label>
+                  <button type="button" onclick="clearSignaturePad('trab')" class="text-xs font-semibold text-[#E88700] hover:text-[#D07700]">Limpiar firma</button>
+                </div>
+                <canvas id="sigPadTrab" width="640" height="170" class="signature-pad w-full h-40"></canvas>
+                <p id="w5FirmaExistenteNote" class="text-[11px] font-mono text-[#2E7D5B] hidden"></p>
+              </div>
+
+              <div class="pt-3 border-t border-[#E2E5E9] dark:border-[#2E3338] flex flex-wrap justify-between gap-2">
+                <button type="button" onclick="goToStep(1)" class="btn-secondary px-4 py-2 text-xs font-semibold">← Editar cabecera</button>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" onclick="persistRendicion('BORRADOR', false)" class="btn-secondary px-4 py-2.5 text-xs font-semibold">Guardar borrador</button>
+                  <button type="button" onclick="persistRendicion('BORRADOR', true)" class="btn-primary px-5 py-2.5 text-xs font-bold">Guardar y generar informe →</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- PASO 6: INFORME Y APROBACIÓN -->
+            <div id="step-panel-6" class="step-panel hidden neumann-panel p-5 sm:p-6 space-y-5">
+              <div class="flex items-center justify-between pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                <div class="flex items-center gap-3">
+                  <span class="w-7 h-7 rounded-full bg-[#E88700] text-white font-mono font-bold text-sm flex items-center justify-center">6</span>
+                  <div>
+                    <h2 class="text-base font-bold uppercase tracking-wide">Informe y Aprobación</h2>
+                    <p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">Genera PDF oficial en Drive y envía por correo al aprobador</p>
+                  </div>
+                </div>
+                <span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase tracking-wider border border-[#E88700]/30 text-[#E88700]" id="w6EstadoTag">LISTO PARA ENVÍO</span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center neumann-subpanel p-4">
+                <div class="space-y-1">
+                  <div class="text-xs font-bold uppercase tracking-wider text-[#E88700]">Neumann · Informe de Rendición</div>
+                  <div id="w6FolioPreview" class="font-mono text-sm font-bold">--</div>
+                  <div id="w6TrabPreview" class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">--</div>
+                  <div id="w6TotalesPreview" class="text-xs font-mono pt-1">--</div>
+                </div>
+                <div class="flex flex-col gap-2">
+                  <button type="button" onclick="openCurrentReportModal()" class="btn-secondary w-full py-2 text-xs font-semibold">Ver informe completo</button>
+                  <button type="button" onclick="printCurrentReport()" class="btn-secondary w-full py-2 text-xs font-semibold">Descargar / Imprimir A4</button>
+                </div>
+              </div>
+
+              <div>
+                <label class="neumann-label">Aprobador designado * (Columna APROBADOR en 700_TRABAJADOR)</label>
+                <select id="w6Aprobador" class="neumann-input"></select>
+                <p id="w6AprobadorWarn" class="hidden text-[11px] text-[#E88700] mt-1 font-semibold">
+                  No hay trabajadores marcados en la columna APROBADOR de 700_TRABAJADOR. Marca al menos uno en Sheets y actualiza datos.
+                </p>
+              </div>
+
+              <div class="p-3 rounded-[4px] border border-[#3B6E8C]/35 bg-[#3B6E8C]/10 text-xs">
+                <span class="font-bold text-[#3B6E8C]">Notificación automática:</span> Se generará el PDF oficial en la carpeta Drive corporativa y se enviará por correo al aprobador designado.
+              </div>
+
+              <div class="pt-3 border-t border-[#E2E5E9] dark:border-[#2E3338] flex flex-wrap justify-between gap-2">
+                <button type="button" onclick="goToStep(5)" class="btn-secondary px-4 py-2 text-xs font-semibold">← Volver a Firma</button>
+                <button type="button" onclick="sendCurrentToApproval()" class="btn-primary px-6 py-2.5 text-xs font-bold">Enviar a aprobación y finalizar</button>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Panel Lateral del Wizard: Lista de gastos agregados (1:N) -->
+          <div class="xl:col-span-4 neumann-panel p-5 space-y-4">
+            <div class="flex items-center justify-between pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+              <div>
+                <h3 class="text-sm font-bold">Gastos de la rendición</h3>
+                <p class="text-[11px] text-[#4B5563] dark:text-[#D1D5DB]">Relación 1:N hacia 681_DETALLE_RENDICION</p>
+              </div>
+              <button type="button" onclick="beginAddExpense()" class="text-xs font-bold text-[#E88700] hover:text-[#D07700]">+ Nuevo</button>
+            </div>
+
+            <div id="wizGastosList" class="space-y-2.5 max-h-[460px] overflow-y-auto pr-1"></div>
+
+            <div class="pt-3 border-t border-[#E2E5E9] dark:border-[#2E3338] space-y-1.5 text-xs">
+              <div class="flex justify-between">
+                <span class="text-[#4B5563] dark:text-[#D1D5DB]">Asignado:</span>
+                <span id="wizSideAsig" class="font-mono font-semibold">$ 0</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-[#4B5563] dark:text-[#D1D5DB]">Total rendido:</span>
+                <span id="wizSideTotal" class="font-mono font-bold text-[#E88700]">$ 0</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="font-bold">Saldo:</span>
+                <span id="wizSideSaldo" class="font-mono font-bold">$ 0</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VISTA 3: MIS RENDICIONES ==================== -->
+      <section id="view-mis-rendiciones" class="view-section hidden space-y-6">
+        <div class="neumann-panel p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+            <span class="text-xs font-bold uppercase tracking-wider">Filtros de Rendiciones</span>
+            <div class="flex items-center gap-3">
+              <span id="misRendCounter" class="text-xs font-mono text-[#4B5563] dark:text-[#D1D5DB]">Mostrando 0 de 0 registros</span>
+              <button type="button" onclick="clearMisRendFilters()" class="text-xs font-semibold text-[#E88700] hover:text-[#D07700]">Limpiar filtros</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label class="neumann-label">Buscar folio / texto</label>
+              <input id="fMisTexto" type="text" placeholder="Folio, trabajador, obs..." class="neumann-input" oninput="renderMisRendiciones()" />
+            </div>
+            <div>
+              <label class="neumann-label">Trabajador</label>
+              <select id="fMisTrabajador" class="neumann-input" onchange="renderMisRendiciones()"></select>
+            </div>
+            <div>
+              <label class="neumann-label">Estado</label>
+              <select id="fMisEstado" class="neumann-input" onchange="renderMisRendiciones()">
+                <option value="">Todos</option>
+                <option value="BORRADOR">BORRADOR</option>
+                <option value="PENDIENTE DE APROBACIÓN">PENDIENTE DE APROBACIÓN</option>
+                <option value="APROBADO">APROBADO</option>
+                <option value="RECHAZADO">RECHAZADO</option>
+              </select>
+            </div>
+            <div>
+              <label class="neumann-label">Tipo de rendición</label>
+              <select id="fMisTipo" class="neumann-input" onchange="renderMisRendiciones()">
+                <option value="">Todos</option>
+                <option value="FONDO FIJO">FONDO FIJO</option>
+                <option value="FONDO POR RENDIR">FONDO POR RENDIR</option>
+                <option value="REEMBOLSO">REEMBOLSO</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="neumann-panel overflow-hidden">
+          <div class="table-scroll">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-[#F4F5F7] dark:bg-[#0D0D0D] sticky top-0 z-10 border-b border-[#E2E5E9] dark:border-[#2E3338]">
+                <tr class="text-[10px] font-bold uppercase tracking-[0.12em] text-[#4B5563] dark:text-[#D1D5DB]">
+                  <th class="px-4 py-3">Folio</th>
+                  <th class="px-4 py-3">Fecha</th>
+                  <th class="px-4 py-3">Trabajador</th>
+                  <th class="px-4 py-3">Tipo</th>
+                  <th class="px-4 py-3 text-right">Asignado</th>
+                  <th class="px-4 py-3 text-right">Rendido</th>
+                  <th class="px-4 py-3 text-right">Diferencia</th>
+                  <th class="px-4 py-3">Estado</th>
+                  <th class="px-4 py-3">Pagado</th>
+                  <th class="px-4 py-3 no-print">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyMisRendiciones" class="divide-y divide-[#E2E5E9] dark:divide-[#2E3338] text-xs"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VISTA 4: APROBACIONES ==================== -->
+      <section id="view-aprobaciones" class="view-section hidden space-y-6">
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <!-- Bandeja izquierda -->
+          <div class="xl:col-span-5 neumann-panel overflow-hidden">
+            <div class="p-4 border-b border-[#E2E5E9] dark:border-[#2E3338] space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-sm font-bold">Bandeja de Aprobación</h3>
+                <select id="fAprobFiltro" class="neumann-input w-40 py-1 text-xs" onchange="renderAprobacionesList()">
+                  <option value="PENDIENTES">Pendientes</option>
+                  <option value="TODAS">Todas</option>
+                  <option value="APROBADO">Aprobadas</option>
+                  <option value="RECHAZADO">Rechazadas</option>
+                </select>
+              </div>
+            </div>
+            <div id="aprobListWrap" class="divide-y divide-[#E2E5E9] dark:divide-[#2E3338] max-h-[640px] overflow-y-auto"></div>
+          </div>
+
+          <!-- Panel revisión derecha -->
+          <div class="xl:col-span-7 neumann-panel p-5 sm:p-6" id="aprobDetailPanel">
+            <p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">Selecciona una rendición de la bandeja izquierda para revisar sus documentos, respaldos y firmar la aprobación o rechazo.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VISTA 5: BODEGA ==================== -->
+      <section id="view-bodega" class="view-section hidden space-y-6">
+        <div class="neumann-panel p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-bold">Recepciones de Bodega (250_ENTRADA_BODEGA / 251_DET_ENTRADA_BOD)</h3>
+            <p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">Valida el ingreso físico de materiales comprados mediante rendición de cuentas.</p>
+          </div>
+          <select id="fBodegaEstado" class="neumann-input w-48 text-xs" onchange="renderBodegaView()">
+            <option value="">Todos los estados</option>
+            <option value="PENDIENTE" selected>PENDIENTE</option>
+            <option value="RECEPCIONADO">RECEPCIONADO</option>
+            <option value="CON OBSERVACIÓN">CON OBSERVACIÓN</option>
+          </select>
+        </div>
+
+        <div id="bodegaListWrap" class="space-y-4"></div>
+      </section>
+
+      <!-- ==================== VISTA 6: INFORMES ==================== -->
+      <section id="view-informes" class="view-section hidden space-y-6">
+        <div class="neumann-panel p-5 no-print flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div class="flex-1">
+            <label class="neumann-label">Seleccionar Informe de Rendición</label>
+            <select id="infSelector" class="neumann-input" onchange="renderInformeView()"></select>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" onclick="printReport()" class="btn-primary px-4 py-2 text-xs font-bold">Imprimir / Guardar PDF A4</button>
+          </div>
+        </div>
+
+        <div id="informePrintableArea" class="neumann-panel p-6 sm:p-8 space-y-6"></div>
+      </section>
+
+      <!-- ==================== VISTA 7: CONFIGURACIÓN ==================== -->
+      <section id="view-configuracion" class="view-section hidden space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="neumann-panel p-5 space-y-4">
+            <h3 class="text-sm font-bold border-b border-[#E2E5E9] dark:border-[#2E3338] pb-2">Integración con Google Sheets y Drive</h3>
+            <div id="cfgStatusList" class="space-y-2 text-xs font-mono"></div>
+            <div class="pt-2 flex flex-wrap gap-2">
+              <button type="button" onclick="runInitColumns()" class="btn-primary px-4 py-2 text-xs font-bold">Verificar / Crear columnas nuevas en 680_RENDICIONES</button>
+              <button type="button" onclick="refreshAllData(true)" class="btn-secondary px-4 py-2 text-xs font-semibold">Refrescar caché de maestros</button>
+            </div>
+          </div>
+
+          <div class="neumann-panel p-5 space-y-4">
+            <h3 class="text-sm font-bold border-b border-[#E2E5E9] dark:border-[#2E3338] pb-2">Notificaciones por Correo (MailApp)</h3>
+            <div>
+              <label class="neumann-label">Correo de respaldo Bodega (si el asistente no tiene MAIL en 700_TRABAJADOR)</label>
+              <input id="cfgFallbackBodegaMail" type="email" placeholder="bodega@neumann.cl" class="neumann-input" />
+            </div>
+            <div>
+              <label class="neumann-label">Copia (CC) automática en envíos (opcional)</label>
+              <input id="cfgNotifCcMail" type="email" placeholder="administracion@neumann.cl" class="neumann-input" />
+            </div>
+            <button type="button" onclick="saveSettingsUI()" class="btn-primary px-4 py-2 text-xs font-bold">Guardar preferencias</button>
+
+            <div class="neumann-subpanel p-3.5 text-xs space-y-1">
+              <div class="font-bold text-[#E88700]">Aprobadores en 700_TRABAJADOR</div>
+              <p class="text-[#4B5563] dark:text-[#D1D5DB]">
+                Para que un trabajador aparezca en el selector de <b>Aprobador designado</b>, escribe <code>SI</code> en su columna <code>APROBADOR</code> dentro de la hoja <code>700_TRABAJADOR</code> y asegúrate de que tenga su correo en <code>MAIL</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- MODAL: GALERÍA DE RESPALDOS -->
+  <div id="modalRespaldos" class="fixed inset-0 z-50 hidden bg-[#0D0D0D]/80 flex items-center justify-center p-4 no-print">
+    <div class="neumann-panel w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="p-4 border-b border-[#E2E5E9] dark:border-[#2E3338] flex items-center justify-between">
+        <h3 class="text-sm font-bold" id="modalRespaldosTitle">Respaldos adjuntos</h3>
+        <button type="button" onclick="closeModal('modalRespaldos')" class="btn-secondary px-3 py-1 text-xs font-semibold">Cerrar</button>
+      </div>
+      <div id="modalRespaldosBody" class="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: DETALLE CONFLICTO BODEGA -->
+  <div id="modalBodegaConflicto" class="fixed inset-0 z-50 hidden bg-[#0D0D0D]/80 flex items-center justify-center p-4 no-print">
+    <div class="neumann-panel w-full max-w-md p-5 space-y-4">
+      <h3 class="text-sm font-bold">Registrar observación en recepción</h3>
+      <input id="modalBodId" type="hidden" />
+      <div>
+        <label class="neumann-label">Detalle del conflicto / diferencia</label>
+        <textarea id="modalBodText" rows="3" placeholder="Ej: Faltaron 2 unidades o producto dañado..." class="neumann-input"></textarea>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeModal('modalBodegaConflicto')" class="btn-secondary px-3 py-1.5 text-xs font-semibold">Cancelar</button>
+        <button type="button" onclick="confirmBodegaObservacion()" class="btn-primary px-4 py-1.5 text-xs font-bold">Guardar observación</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.__INITIAL_PARAMS__ = <?!= initialParams ?>;
+  </script>
+  <?!= include('AppScript'); ?>
+</body>
+</html>

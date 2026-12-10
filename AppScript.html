@@ -1,0 +1,2212 @@
+<script>
+(function() {
+  'use strict';
+
+  const LOGO_CONFIG = {
+    darkId: '1UC3Ut1YwGjZFsInv3oEVK-f_rHcindZS',
+    lightId: '1FyYWJAMzTgb2iy28qcEu8WBgeyQdnaQV'
+  };
+
+  const state = {
+    activeView: 'inicio',
+    theme: 'dark',
+    data: null,
+    charts: { proyecto: null, estado: null },
+    chartObservers: [],
+    selectedAprobId: null,
+    wizard: createEmptyWizardState(),
+    sigPads: {
+      trab: { canvas: null, ctx: null, drawing: false, hasInk: false },
+      aprob: { canvas: null, ctx: null, drawing: false, hasInk: false }
+    }
+  };
+
+  function createEmptyWizardState() {
+    return {
+      step: 1,
+      idInformeRend: '',
+      idInformeGasto: '',
+      estado: 'BORRADOR',
+      firmaTrabajadorUrl: '',
+      firmaTrabajadorBase64: '',
+      gastos: [],
+      editingIndex: -1,
+      currentExpense: createEmptyExpense()
+    };
+  }
+
+  function createEmptyExpense() {
+    return {
+      idRendicion: '',
+      idProveedor: '',
+      rutProveedor: '',
+      nombreProveedor: '',
+      tipoDoc: '',
+      nDoc: '',
+      monto: '',
+      fechaGasto: todayInputStr(),
+      formaPago: '',
+      motivo: '',
+      fotoDocUrl: '',
+      fotoDocBase64: '',
+      ingresoBodega: 'NO',
+      idProducto: '',
+      descripcionProducto: '',
+      subcategoria: '',
+      cuentaCosto: '',
+      cuentaExistencia: '',
+      cuentaContable: '',
+      idProyecto: '',
+      ceco: '',
+      centroCostoNombre: '',
+      subcentroCosto: '',
+      unidadNegocio: '',
+      subunidadNegocio: '',
+      encargadoBodegaId: '',
+      bodegaNombre: 'PRINCIPAL',
+      respaldoBodegaUrl: '',
+      respaldoBodegaBase64: '',
+      estadoRecepcion: 'PENDIENTE',
+      idEntradaBodega: '',
+      estadoBodega: '',
+      itemsBodega: []
+    };
+  }
+
+  /* ========================================================================
+     INICIALIZACIÓN Y LOGOS CORPORATIVOS
+     ======================================================================== */
+
+  document.addEventListener('DOMContentLoaded', function() {
+    initLogos();
+    setTheme('dark', true);
+    setupSignatureCanvas('trab', 'sigPadTrab');
+    document.addEventListener('click', handleGlobalClickCloseAutocomplete);
+
+    var params = window.__INITIAL_PARAMS__ || {};
+    if (params.vista) {
+      state.activeView = params.vista;
+    }
+
+    refreshAllData(false, params);
+  });
+
+  function initLogos() {
+    var loadImg = function(el, id, onAllFail) {
+      if (!el) return;
+      el.dataset.stage = '1';
+      el.onerror = function() {
+        if (el.dataset.stage === '1') {
+          el.dataset.stage = '2';
+          el.src = 'https://drive.google.com/thumbnail?id=' + id + '&sz=w1000';
+        } else {
+          el.classList.add('hidden');
+          if (onAllFail) onAllFail();
+        }
+      };
+      el.src = 'https://lh3.googleusercontent.com/d/' + id;
+    };
+
+    var failCount = 0;
+    var checkFallback = function() {
+      failCount++;
+      if (failCount >= 2) {
+        var fb = document.getElementById('logoFallback');
+        if (fb) fb.classList.remove('hidden');
+      }
+    };
+
+    loadImg(document.getElementById('logoDark'), LOGO_CONFIG.darkId, checkFallback);
+    loadImg(document.getElementById('logoLight'), LOGO_CONFIG.lightId, checkFallback);
+    loadImg(document.getElementById('printLogoImg'), LOGO_CONFIG.lightId, null);
+    syncLogoVisibility();
+  }
+
+  function syncLogoVisibility() {
+    var isDark = document.documentElement.classList.contains('dark');
+    var darkEl = document.getElementById('logoDark');
+    var lightEl = document.getElementById('logoLight');
+    var fbEl = document.getElementById('logoFallback');
+    if (fbEl && !fbEl.classList.contains('hidden')) return;
+    if (darkEl) darkEl.classList.toggle('hidden', !isDark);
+    if (lightEl) lightEl.classList.toggle('hidden', isDark);
+  }
+
+  window.setTheme = function(theme, skipChartRedraw) {
+    state.theme = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.classList.toggle('dark', state.theme === 'dark');
+
+    var btnD = document.getElementById('themeBtnDark');
+    var btnL = document.getElementById('themeBtnLight');
+    if (btnD && btnL) {
+      if (state.theme === 'dark') {
+        btnD.className = 'py-1.5 text-xs font-semibold rounded-[3px] bg-[#E88700] text-white';
+        btnL.className = 'py-1.5 text-xs font-semibold rounded-[3px] text-[#4B5563] dark:text-[#D1D5DB]';
+      } else {
+        btnL.className = 'py-1.5 text-xs font-semibold rounded-[3px] bg-[#E88700] text-white';
+        btnD.className = 'py-1.5 text-xs font-semibold rounded-[3px] text-[#4B5563] dark:text-[#D1D5DB]';
+      }
+    }
+    syncLogoVisibility();
+    if (!skipChartRedraw && state.data) {
+      renderCharts();
+    }
+  };
+
+  window.toggleMobileNav = function() {
+    var wrap = document.getElementById('sidebarNavWrap');
+    if (wrap) wrap.classList.toggle('hidden');
+  };
+
+  /* ========================================================================
+     CARGA DE DATOS DESDE GOOGLE APPS SCRIPT
+     ======================================================================== */
+
+  window.refreshAllData = function(forceRefresh, initialParams) {
+    showLoading(forceRefresh ? 'Actualizando maestros y rendiciones...' : 'Conectando con libros corporativos...');
+    google.script.run
+      .withSuccessHandler(function(res) {
+        state.data = res;
+        hideLoading();
+        document.getElementById('lastUpdatedLabel').textContent = res.lastUpdated || '--';
+        populateSelectsFromCatalogs();
+        updateSidebarCounters();
+        renderConfigAlertBanner();
+        renderAllViews();
+
+        if (initialParams && initialParams.id) {
+          if (initialParams.vista === 'aprobaciones') {
+            state.selectedAprobId = initialParams.id;
+            switchView('aprobaciones');
+          } else if (initialParams.vista === 'informes') {
+            switchView('informes');
+            var infSel = document.getElementById('infSelector');
+            if (infSel) {
+              infSel.value = initialParams.id;
+              renderInformeView();
+            }
+          } else {
+            switchView(state.activeView || 'inicio');
+          }
+        } else {
+          switchView(state.activeView || 'inicio');
+        }
+
+        if (initialParams && initialParams.rut) {
+          var selTrab = document.getElementById('w1Trabajador');
+          if (selTrab) {
+            selTrab.value = initialParams.rut;
+            onSelectTrabajadorWizard();
+          }
+        }
+        if (forceRefresh) {
+          showToast('Datos actualizados desde Google Sheets');
+        }
+      })
+      .withFailureHandler(function(err) {
+        hideLoading();
+        showToast('Error al cargar datos: ' + (err.message || err), true);
+      })
+      .getInitialData(Boolean(forceRefresh));
+  };
+
+  function populateSelectsFromCatalogs() {
+    var cat = state.data.catalogos || {};
+    var trabs = cat.trabajadores || [];
+    var aprobs = cat.aprobadores || [];
+    var bods = cat.bodegueros || [];
+    var proys = cat.proyectos || [];
+    var comps = cat.componentes || [];
+
+    fillSelect('w1Trabajador', trabs, 'Seleccionar trabajador...', function(w) {
+      return { value: w.rut, label: w.nombre + ' (' + formatRutSimple(w.rut) + ')' };
+    });
+
+    fillSelect('fMisTrabajador', trabs, 'Todos los trabajadores', function(w) {
+      return { value: w.rut, label: w.nombre };
+    });
+
+    fillSelect('w6Aprobador', aprobs, 'Seleccionar aprobador...', function(w) {
+      return { value: w.rut, label: w.nombre + (w.cargo ? ' · ' + w.cargo : '') };
+    });
+    var warnAprob = document.getElementById('w6AprobadorWarn');
+    if (warnAprob) warnAprob.classList.toggle('hidden', aprobs.length > 0);
+
+    fillSelect('w4Encargado', bods.length ? bods : trabs, 'Seleccionar encargado...', function(w) {
+      return { value: w.rut, label: w.nombre + (w.cargo ? ' · ' + w.cargo : '') };
+    });
+
+    fillSelect('w3Proyecto', proys, 'Seleccionar proyecto...', function(p) {
+      return { value: p.id, label: p.id + ' — ' + p.descripcion };
+    });
+
+    fillSelect('w3Componente', comps, 'Seleccionar componente / CECO...', function(c) {
+      return { value: c.id, label: c.id + ' — ' + c.componente + ' (' + c.ceco + ')' };
+    });
+
+    var rends = state.data.rendiciones || [];
+    fillSelect('infSelector', rends, 'Seleccionar informe...', function(r) {
+      return { value: r.idInformeRend, label: (r.idInformeGasto || r.idInformeRend) + ' · ' + r.nombreTrabajador + ' (' + fmtCL(r.totalRendicion) + ')' };
+    });
+
+    // Settings
+    var st = state.data.settings || {};
+    var fbInput = document.getElementById('cfgFallbackBodegaMail');
+    var ccInput = document.getElementById('cfgNotifCcMail');
+    if (fbInput) fbInput.value = st.fallbackBodegaEmail || '';
+    if (ccInput) ccInput.value = st.notifCcEmail || '';
+  }
+
+  function fillSelect(id, items, placeholder, mapper) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var prev = el.value;
+    var html = '<option value="">' + escapeHtml(placeholder) + '</option>';
+    items.forEach(function(item) {
+      var m = mapper(item);
+      html += '<option value="' + escapeHtml(m.value) + '">' + escapeHtml(m.label) + '</option>';
+    });
+    el.innerHTML = html;
+    if (prev) el.value = prev;
+  }
+
+  function renderConfigAlertBanner() {
+    var st = state.data.configStatus || {};
+    var banner = document.getElementById('configAlertBanner');
+    var textEl = document.getElementById('configAlertText');
+    if (!banner || !textEl) return;
+
+    var msgs = [];
+    if (!st.columnasCompletas) {
+      msgs.push('Faltan columnas nuevas en 680_RENDICIONES para guardar ESTADO, MOTIVO, FORMA_PAGO e ID_ENTRADA_BODEGA.');
+    }
+    if (!st.aprobadoresCount) {
+      msgs.push('No hay aprobadores marcados en la columna APROBADOR de 700_TRABAJADOR.');
+    }
+    if (msgs.length > 0) {
+      textEl.textContent = msgs.join(' ');
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  function updateSidebarCounters() {
+    var rends = state.data ? (state.data.rendiciones || []) : [];
+    var bods = state.data ? (state.data.entradasBodega || []) : [];
+    var pendAprob = rends.filter(function(r) { return r.estado === 'PENDIENTE DE APROBACIÓN'; }).length;
+    var pendBod = bods.filter(function(b) { return (b.estadoRecepcion || 'PENDIENTE') === 'PENDIENTE'; }).length;
+
+    setText('cnt-inicio', rends.length);
+    setText('cnt-gastos-draft', state.wizard.gastos.length);
+    setText('cnt-mis-rendiciones', rends.length);
+    setText('cnt-aprobaciones', pendAprob);
+    setText('cnt-bodega', pendBod);
+    setText('cnt-informes', rends.length);
+  }
+
+  /* ========================================================================
+     NAVEGACIÓN Y HEADERS POR VISTA
+     ======================================================================== */
+
+  const VIEW_META = {
+    inicio: {
+      cat: 'PANEL EJECUTIVO',
+      title: 'Inicio · Rendiciones',
+      badge: 'OPERATIVO',
+      sub: 'Resumen general de rendiciones, montos por proyecto y pendientes de aprobación/bodega.'
+    },
+    rendiciones: {
+      cat: 'FLUJO DE CAPTURA · 6 PASOS',
+      title: 'Nueva Rendición de Cuenta',
+      badge: 'WIZARD',
+      sub: 'Registra cabecera, documentos con respaldo, imputación contable, recepción de bodega y firma.'
+    },
+    'mis-rendiciones': {
+      cat: 'HISTORIAL Y SEGUIMIENTO',
+      title: 'Mis Rendiciones',
+      badge: 'REGISTROS',
+      sub: 'Consulta borradores, rendiciones enviadas, aprobaciones y pagos en 680_RENDICIONES.'
+    },
+    aprobaciones: {
+      cat: 'CONTROL DE JEFATURA',
+      title: 'Aprobaciones',
+      badge: 'REVISIÓN',
+      sub: 'Revisa documentos adjuntos, firma como aprobador y notifica al trabajador automáticamente.'
+    },
+    bodega: {
+      cat: 'LOGÍSTICA E INVENTARIO',
+      title: 'Recepción de Bodega',
+      badge: '250_ENTRADA',
+      sub: 'Valida solicitudes de entrada de materiales originadas desde rendiciones de cuenta.'
+    },
+    informes: {
+      cat: 'REPORTERÍA OFICIAL A4',
+      title: 'Informes de Rendición',
+      badge: 'PDF / A4',
+      sub: 'Previsualización e impresión corporativa A4 con firmas y detalle contable.'
+    },
+    configuracion: {
+      cat: 'ADMINISTRACIÓN DEL MÓDULO',
+      title: 'Configuración e Integración',
+      badge: 'CONECTADO',
+      sub: 'Estado de los 6 libros de Google Sheets, carpeta Drive y parámetros de correo.'
+    }
+  };
+
+  window.switchView = function(view) {
+    if (!VIEW_META[view]) view = 'inicio';
+    state.activeView = view;
+
+    document.querySelectorAll('.view-section').forEach(function(sec) {
+      sec.classList.add('hidden');
+    });
+    var activeSec = document.getElementById('view-' + view);
+    if (activeSec) activeSec.classList.remove('hidden');
+
+    document.querySelectorAll('.nav-btn').forEach(function(btn) {
+      var isAct = btn.dataset.view === view;
+      var cnt = btn.querySelector('.nav-cnt');
+      if (isAct) {
+        btn.className = 'nav-btn w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-xs font-semibold bg-[#E88700] text-white';
+        if (cnt) cnt.className = 'nav-cnt font-mono px-1.5 py-0.5 text-[10px] rounded-[3px] bg-white/20 text-white';
+      } else {
+        btn.className = 'nav-btn w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-xs font-semibold text-[#14171A] dark:text-[#D1D5DB] hover:bg-[#E2E5E9]/60 dark:hover:bg-[#24282C]';
+        if (cnt) cnt.className = 'nav-cnt font-mono px-1.5 py-0.5 text-[10px] rounded-[3px] bg-[#E2E5E9]/70 dark:bg-[#24282C] text-[#4B5563] dark:text-[#D1D5DB]';
+      }
+    });
+
+    var meta = VIEW_META[view];
+    setText('viewCategory', meta.cat);
+    setText('viewTitle', meta.title);
+    setText('viewBadge', meta.badge);
+    setText('viewSubtitle', meta.sub);
+
+    if (view === 'inicio' && state.data) {
+      setTimeout(renderCharts, 50);
+    }
+    if (view === 'rendiciones') {
+      syncWizardUI();
+    }
+    if (view === 'aprobaciones') {
+      renderAprobacionesList();
+    }
+    if (view === 'bodega') {
+      renderBodegaView();
+    }
+    if (view === 'informes') {
+      renderInformeView();
+    }
+  };
+
+  function renderAllViews() {
+    renderInicioView();
+    renderMisRendiciones();
+    renderAprobacionesList();
+    renderBodegaView();
+    renderInformeView();
+    renderConfigStatusView();
+  }
+
+  /* ========================================================================
+     VISTA 1: INICIO Y GRÁFICOS APACHE ECHARTS
+     ======================================================================== */
+
+  function renderInicioView() {
+    var rends = state.data.rendiciones || [];
+    var bods = state.data.entradasBodega || [];
+
+    var totalMonto = rends.reduce(function(a, r) { return a + Number(r.totalRendicion || 0); }, 0);
+    var pendList = rends.filter(function(r) { return r.estado === 'PENDIENTE DE APROBACIÓN'; });
+    var pendMonto = pendList.reduce(function(a, r) { return a + Number(r.totalRendicion || 0); }, 0);
+    var aprobList = rends.filter(function(r) { return r.estado === 'APROBADO'; });
+    var aprobMonto = aprobList.reduce(function(a, r) { return a + Number(r.totalRendicion || 0); }, 0);
+    var bodPend = bods.filter(function(b) { return (b.estadoRecepcion || 'PENDIENTE') === 'PENDIENTE'; }).length;
+
+    setText('kpiTotalRendido', fmtCL(totalMonto));
+    setText('kpiTotalSub', rends.length + ' informes registrados');
+    setText('kpiPendAprob', pendList.length);
+    setText('kpiPendAprobMonto', fmtCL(pendMonto) + ' por revisar');
+    setText('kpiAprobadas', aprobList.length);
+    setText('kpiAprobadasMonto', fmtCL(aprobMonto) + ' aprobados');
+    setText('kpiBodegaPend', bodPend);
+
+    var tbody = document.getElementById('tbodyInicioRecientes');
+    if (!tbody) return;
+    if (rends.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" class="px-4 py-6 text-center text-[#4B5563] dark:text-[#D1D5DB]">No hay rendiciones registradas aún.</td></tr>';
+    } else {
+      tbody.innerHTML = rends.slice(0, 8).map(function(r) {
+        return '<tr class="hover:bg-[#FFF6E8]/60 dark:hover:bg-[#E88700]/10">' +
+          '<td class="px-4 py-2.5 font-mono font-bold text-[#E88700]">' + escapeHtml(r.idInformeGasto || r.idInformeRend) + '</td>' +
+          '<td class="px-4 py-2.5 font-mono">' + escapeHtml(r.fecha) + '</td>' +
+          '<td class="px-4 py-2.5 font-semibold">' + escapeHtml(r.nombreTrabajador) + '</td>' +
+          '<td class="px-4 py-2.5">' + escapeHtml(r.tipoRendicion) + '</td>' +
+          '<td class="px-4 py-2.5 num-cell">' + (r.gastos ? r.gastos.length : 0) + '</td>' +
+          '<td class="px-4 py-2.5 num-cell font-bold">' + fmtCL(r.totalRendicion) + '</td>' +
+          '<td class="px-4 py-2.5">' + renderEstadoBadge(r.estado) + '</td>' +
+          '<td class="px-4 py-2.5 no-print"><button type="button" onclick="loadRendicionIntoWizard(\'' + escapeJs(r.idInformeRend) + '\')" class="text-[#E88700] font-semibold hover:underline">Abrir</button></td>' +
+          '</tr>';
+      }).join('');
+    }
+    renderCharts();
+  }
+
+  function renderCharts() {
+    if (typeof echarts === 'undefined' || !state.data) return;
+    var isDark = document.documentElement.classList.contains('dark');
+    var textColor = isDark ? '#D1D5DB' : '#4B5563';
+    var splitColor = isDark ? '#2E3338' : '#E2E5E9';
+    var tooltipBg = isDark ? '#1C1F22' : '#FFFFFF';
+
+    var rends = state.data.rendiciones || [];
+    var proyMap = {};
+    (state.data.catalogos.proyectos || []).forEach(function(p) {
+      proyMap[p.id] = p.descripcion;
+    });
+
+    var montoPorProy = {};
+    var conteoEstado = {
+      'BORRADOR': 0,
+      'PENDIENTE DE APROBACIÓN': 0,
+      'APROBADO': 0,
+      'RECHAZADO': 0
+    };
+
+    rends.forEach(function(r) {
+      var st = r.estado || 'BORRADOR';
+      conteoEstado[st] = (conteoEstado[st] || 0) + 1;
+      (r.gastos || []).forEach(function(g) {
+        var key = g.idProyecto || 'SIN PROY';
+        var label = proyMap[key] ? (key + ' · ' + proyMap[key]) : key;
+        montoPorProy[label] = (montoPorProy[label] || 0) + Number(g.monto || 0);
+      });
+    });
+
+    var proyEntries = Object.keys(montoPorProy).map(function(k) {
+      return { name: k, value: montoPorProy[k] };
+    }).sort(function(a, b) { return b.value - a.value; }).slice(0, 8);
+
+    var elProy = document.getElementById('chartProyecto');
+    if (elProy) {
+      if (!state.charts.proyecto) {
+        state.charts.proyecto = echarts.init(elProy);
+        observeChartResize(elProy, state.charts.proyecto);
+      }
+      state.charts.proyecto.setOption({
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'axis',
+          backgroundColor: tooltipBg,
+          borderColor: splitColor,
+          textStyle: { color: textColor, fontFamily: 'Inter' }
+        },
+        grid: { left: 16, right: 16, top: 20, bottom: 28, containLabel: true },
+        xAxis: {
+          type: 'category',
+          data: proyEntries.map(function(x) { return x.name; }),
+          axisLabel: { color: textColor, fontSize: 10, interval: 0, rotate: proyEntries.length > 4 ? 18 : 0 },
+          axisLine: { lineStyle: { color: splitColor } }
+        },
+        yAxis: {
+          type: 'value',
+          axisLabel: {
+            color: textColor,
+            fontFamily: 'JetBrains Mono',
+            fontSize: 10,
+            formatter: function(v) { return '$ ' + Number(v).toLocaleString('es-CL'); }
+          },
+          splitLine: { lineStyle: { color: splitColor } }
+        },
+        series: [{
+          name: 'Monto Rendido',
+          type: 'bar',
+          barMaxWidth: 38,
+          data: proyEntries.map(function(x) { return x.value; }),
+          itemStyle: { color: '#E88700', borderRadius: [2, 2, 0, 0] }
+        }]
+      }, true);
+    }
+
+    var elEst = document.getElementById('chartEstado');
+    if (elEst) {
+      if (!state.charts.estado) {
+        state.charts.estado = echarts.init(elEst);
+        observeChartResize(elEst, state.charts.estado);
+      }
+      var borderDonut = isDark ? '#1C1F22' : '#FFFFFF';
+      var pieData = [
+        { name: 'Aprobado', value: conteoEstado['APROBADO'] || 0, itemStyle: { color: '#2E7D5B' } },
+        { name: 'Pendiente', value: conteoEstado['PENDIENTE DE APROBACIÓN'] || 0, itemStyle: { color: '#E88700' } },
+        { name: 'Borrador', value: conteoEstado['BORRADOR'] || 0, itemStyle: { color: '#3B6E8C' } },
+        { name: 'Rechazado', value: conteoEstado['RECHAZADO'] || 0, itemStyle: { color: '#DC2626' } }
+      ];
+      state.charts.estado.setOption({
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'item',
+          backgroundColor: tooltipBg,
+          borderColor: splitColor,
+          textStyle: { color: textColor }
+        },
+        legend: {
+          bottom: 0,
+          textStyle: { color: textColor, fontSize: 11 }
+        },
+        series: [{
+          name: 'Estado',
+          type: 'pie',
+          radius: ['46%', '72%'],
+          center: ['50%', '44%'],
+          itemStyle: { borderColor: borderDonut, borderWidth: 2 },
+          label: {
+            color: textColor,
+            fontFamily: 'JetBrains Mono',
+            fontSize: 11,
+            formatter: '{c}'
+          },
+          data: pieData
+        }]
+      }, true);
+    }
+  }
+
+  function observeChartResize(el, chart) {
+    if (typeof ResizeObserver === 'undefined') return;
+    var ro = new ResizeObserver(function() {
+      chart.resize();
+    });
+    ro.observe(el);
+    state.chartObservers.push(ro);
+  }
+
+  /* ========================================================================
+     VISTA 2: WIZARD DE 6 PASOS (RENDICIONES)
+     ======================================================================== */
+
+  window.startNewRendicion = function() {
+    state.wizard = createEmptyWizardState();
+    document.getElementById('w1Trabajador').value = '';
+    document.getElementById('w1TrabajadorInfo').textContent = '';
+    document.getElementById('w1Fecha').value = todayInputStr();
+    document.getElementById('w1FondoAsig').value = '';
+    document.getElementById('w1Obs').value = '';
+    var radioPorRendir = document.querySelector('input[name="w1Tipo"][value="FONDO POR RENDIR"]');
+    if (radioPorRendir) radioPorRendir.checked = true;
+    onTipoRendicionChange();
+    clearSignaturePad('trab');
+    var note = document.getElementById('w5FirmaExistenteNote');
+    if (note) note.classList.add('hidden');
+    switchView('rendiciones');
+    goToStep(1);
+    updateSidebarCounters();
+  };
+
+  window.loadRendicionIntoWizard = function(idInformeRend) {
+    var r = findRendicion(idInformeRend);
+    if (!r) return;
+    state.wizard = createEmptyWizardState();
+    state.wizard.idInformeRend = r.idInformeRend;
+    state.wizard.idInformeGasto = r.idInformeGasto;
+    state.wizard.estado = r.estado || 'BORRADOR';
+    state.wizard.firmaTrabajadorUrl = r.firmaTrabajador || '';
+    state.wizard.gastos = JSON.parse(JSON.stringify(r.gastos || []));
+
+    document.getElementById('w1Trabajador').value = r.idTrabajador || '';
+    onSelectTrabajadorWizard();
+    document.getElementById('w1Fecha').value = clDateToInputStr(r.fecha) || todayInputStr();
+    var radioTipo = document.querySelector('input[name="w1Tipo"][value="' + (r.tipoRendicion || 'FONDO POR RENDIR') + '"]');
+    if (radioTipo) radioTipo.checked = true;
+    onTipoRendicionChange();
+    document.getElementById('w1FondoAsig').value = r.valorAsig || 0;
+    document.getElementById('w1Obs').value = r.observaciones || '';
+    if (r.idAprobador) {
+      document.getElementById('w6Aprobador').value = r.idAprobador;
+    }
+
+    clearSignaturePad('trab');
+    var note = document.getElementById('w5FirmaExistenteNote');
+    if (note) {
+      if (r.firmaTrabajador) {
+        note.textContent = 'Firma registrada previamente: ' + r.firmaTrabajador + ' (puedes mantenerla o volver a firmar arriba).';
+        note.classList.remove('hidden');
+      } else {
+        note.classList.add('hidden');
+      }
+    }
+
+    switchView('rendiciones');
+    goToStep(r.gastos && r.gastos.length > 0 ? 5 : 1);
+    updateSidebarCounters();
+  };
+
+  window.goToStep = function(step) {
+    state.wizard.step = step;
+    syncWizardUI();
+    if (step === 5 || step === 6) {
+      refreshStep5And6Summaries();
+    }
+  };
+
+  function syncWizardUI() {
+    var step = state.wizard.step;
+    document.querySelectorAll('.step-panel').forEach(function(p, idx) {
+      p.classList.toggle('hidden', (idx + 1) !== step);
+    });
+
+    document.querySelectorAll('.step-pill').forEach(function(pill) {
+      var s = Number(pill.dataset.step);
+      var numEl = pill.querySelector('.step-num');
+      if (s === step) {
+        pill.className = 'step-pill text-left p-2.5 rounded-[4px] border border-[#E88700] bg-[#FFF6E8] dark:bg-[#E88700]/15 text-xs flex items-center gap-2';
+        if (numEl) numEl.className = 'step-num w-6 h-6 rounded-full flex items-center justify-center font-mono font-bold text-[11px] shrink-0 bg-[#E88700] text-white';
+      } else if (s < step) {
+        pill.className = 'step-pill text-left p-2.5 rounded-[4px] border border-[#2E7D5B]/40 text-xs flex items-center gap-2';
+        if (numEl) numEl.className = 'step-num w-6 h-6 rounded-full flex items-center justify-center font-mono font-bold text-[11px] shrink-0 bg-[#2E7D5B] text-white';
+      } else {
+        pill.className = 'step-pill text-left p-2.5 rounded-[4px] border border-[#E2E5E9] dark:border-[#2E3338] text-xs flex items-center gap-2 opacity-80';
+        if (numEl) numEl.className = 'step-num w-6 h-6 rounded-full flex items-center justify-center font-mono font-bold text-[11px] shrink-0 bg-[#E2E5E9] dark:bg-[#24282C] text-[#4B5563] dark:text-[#D1D5DB]';
+      }
+    });
+
+    setText('wizFolioBadge', state.wizard.idInformeGasto || 'NUEVO BORRADOR');
+    setText('wizEstadoBadge', state.wizard.estado || 'BORRADOR');
+    renderWizardSidebarExpenses();
+  }
+
+  window.onSelectTrabajadorWizard = function() {
+    var rut = document.getElementById('w1Trabajador').value;
+    var w = findWorker(rut);
+    var info = document.getElementById('w1TrabajadorInfo');
+    if (info) {
+      info.textContent = w ? ('RUT: ' + formatRutSimple(w.rut) + ' · Cargo: ' + (w.cargo || 'Sin cargo') + (w.iniciales ? ' · Iniciales: ' + w.iniciales : '')) : '';
+    }
+  };
+
+  window.onTipoRendicionChange = function() {
+    var sel = document.querySelector('input[name="w1Tipo"]:checked');
+    var tipo = sel ? sel.value : 'FONDO POR RENDIR';
+    var fondoEl = document.getElementById('w1FondoAsig');
+    if (!fondoEl) return;
+    if (tipo === 'REEMBOLSO') {
+      fondoEl.value = 0;
+      fondoEl.disabled = true;
+    } else {
+      fondoEl.disabled = false;
+    }
+    renderWizardSidebarExpenses();
+  };
+
+  window.beginAddExpense = function() {
+    if (!validateStep1()) return;
+    state.wizard.editingIndex = -1;
+    state.wizard.currentExpense = createEmptyExpense();
+    loadExpenseIntoStep234Form(state.wizard.currentExpense);
+    setText('w2EditModeLabel', 'Nuevo ítem de gasto (681_DETALLE_RENDICION)');
+    goToStep(2);
+  };
+
+  function editWizardExpense(idx) {
+    var exp = state.wizard.gastos[idx];
+    if (!exp) return;
+    state.wizard.editingIndex = idx;
+    state.wizard.currentExpense = JSON.parse(JSON.stringify(exp));
+    loadExpenseIntoStep234Form(state.wizard.currentExpense);
+    setText('w2EditModeLabel', 'Editando gasto #' + (idx + 1));
+    goToStep(2);
+  }
+
+  function deleteWizardExpense(idx) {
+    state.wizard.gastos.splice(idx, 1);
+    updateSidebarCounters();
+    renderWizardSidebarExpenses();
+    refreshStep5And6Summaries();
+    showToast('Gasto quitado de la lista');
+  }
+
+  function loadExpenseIntoStep234Form(exp) {
+    document.getElementById('w2ProveedorSearch').value = exp.nombreProveedor ? (exp.rutProveedor + ' — ' + exp.nombreProveedor) : '';
+    document.getElementById('w2ProveedorSelected').textContent = exp.nombreProveedor ? ('RUT: ' + exp.rutProveedor + ' · ' + exp.nombreProveedor) : '';
+    document.getElementById('w2TipoDoc').value = exp.tipoDoc || '';
+    document.getElementById('w2NumDoc').value = exp.nDoc || '';
+    document.getElementById('w2Monto').value = exp.monto || '';
+    document.getElementById('w2FechaDoc').value = clDateToInputStr(exp.fechaGasto) || todayInputStr();
+    document.getElementById('w2FormaPago').value = exp.formaPago || '';
+    document.getElementById('w2Motivo').value = exp.motivo || '';
+
+    var imgPrev = document.getElementById('w2FotoPreview');
+    var fotoStatus = document.getElementById('w2FotoStatus');
+    var imgSrc = exp.fotoDocBase64 || resolveImgDisplayUrl(exp.fotoDocUrl);
+    if (imgSrc) {
+      imgPrev.src = imgSrc;
+      imgPrev.classList.remove('hidden');
+      fotoStatus.textContent = exp.fotoDocBase64 ? 'Foto lista para subir' : 'Respaldo cargado';
+    } else if (exp.fotoDocUrl) {
+      imgPrev.classList.add('hidden');
+      fotoStatus.textContent = 'Ruta existente: ' + exp.fotoDocUrl;
+    } else {
+      imgPrev.classList.add('hidden');
+      fotoStatus.textContent = 'Sin archivo seleccionado';
+    }
+    document.getElementById('w2FotoInput').value = '';
+
+    var reqVal = exp.ingresoBodega === 'SI' ? 'SI' : 'NO';
+    var rad = document.querySelector('input[name="w2ReqBodega"][value="' + reqVal + '"]');
+    if (rad) rad.checked = true;
+    onReqBodegaChange();
+
+    // Paso 3
+    document.getElementById('w3ProductoSearch').value = exp.idProducto ? (exp.idProducto + ' — ' + exp.descripcionProducto) : '';
+    document.getElementById('w3ProductoSelected').textContent = exp.idProducto ? ('CODIGO_PRODUCTO: ' + exp.idProducto) : '';
+    document.getElementById('w3Subcategoria').value = exp.subcategoria || '';
+    document.getElementById('w3CuentaSugerida').value = exp.cuentaContable || '';
+    document.getElementById('w3CuentaHint').textContent = '';
+    document.getElementById('w3Proyecto').value = exp.idProyecto || '';
+    document.getElementById('w3Componente').value = exp.ceco || '';
+    onSelectComponente();
+
+    // Paso 4
+    document.getElementById('w4Encargado').value = exp.encargadoBodegaId || '';
+    document.getElementById('w4BodegaNombre').value = exp.bodegaNombre || 'PRINCIPAL';
+    document.getElementById('w4EstadoRecep').value = exp.estadoRecepcion || 'PENDIENTE';
+    document.getElementById('w4RespaldoStatus').textContent = exp.respaldoBodegaBase64 ? 'Respaldo listo' : (exp.respaldoBodegaUrl ? 'Respaldo cargado' : 'Sin adjunto');
+    renderBodegaItemsTable();
+  }
+
+  function validateStep1() {
+    var trab = document.getElementById('w1Trabajador').value;
+    var fecha = document.getElementById('w1Fecha').value;
+    if (!trab) {
+      showToast('Selecciona un trabajador en el Paso 1', true);
+      goToStep(1);
+      return false;
+    }
+    if (!fecha) {
+      showToast('Indica la fecha de la rendición en el Paso 1', true);
+      goToStep(1);
+      return false;
+    }
+    return true;
+  }
+
+  /* ---- Autocomplete Proveedores (Paso 2) ---- */
+  window.onSearchProveedor = function(query) {
+    var box = document.getElementById('w2ProveedorResults');
+    if (!box || !state.data) return;
+    var q = String(query || '').trim().toUpperCase();
+    var provs = state.data.catalogos.proveedoresCompact || [];
+    var matches = [];
+    for (var i = 0; i < provs.length; i++) {
+      var p = provs[i]; // [rut, nombre, fantasia]
+      if (!q || p[0].toUpperCase().indexOf(q) !== -1 || p[1].toUpperCase().indexOf(q) !== -1 || p[2].toUpperCase().indexOf(q) !== -1) {
+        matches.push(p);
+        if (matches.length >= 25) break;
+      }
+    }
+    if (matches.length === 0) {
+      box.innerHTML = '<div class="autocomplete-item text-[#4B5563] dark:text-[#D1D5DB]">Sin coincidencias en 550_PROVEEDORES</div>';
+    } else {
+      box.innerHTML = matches.map(function(p) {
+        return '<div class="autocomplete-item" onclick="selectProveedor(\'' + escapeJs(p[0]) + '\',\'' + escapeJs(p[1]) + '\')">' +
+          '<div class="font-semibold">' + escapeHtml(p[1]) + '</div>' +
+          '<div class="font-mono text-[10px] text-[#E88700]">RUT: ' + escapeHtml(p[0]) + (p[2] ? ' · ' + escapeHtml(p[2]) : '') + '</div>' +
+          '</div>';
+      }).join('');
+    }
+    box.classList.remove('hidden');
+  };
+
+  window.selectProveedor = function(rut, nombre) {
+    var exp = state.wizard.currentExpense;
+    exp.idProveedor = rut;
+    exp.rutProveedor = rut;
+    exp.nombreProveedor = nombre;
+    document.getElementById('w2ProveedorSearch').value = rut + ' — ' + nombre;
+    document.getElementById('w2ProveedorSelected').textContent = 'Seleccionado: ' + nombre + ' (RUT ' + rut + ')';
+    document.getElementById('w2ProveedorResults').classList.add('hidden');
+  };
+
+  /* ---- Autocomplete Productos (Paso 3 y Paso 4) ---- */
+  window.onSearchProducto = function(query, target) {
+    if (target === 'w4') {
+      var w4El = document.getElementById('w4ProdSearch');
+      if (w4El) w4El.dataset.selectedCode = '';
+    }
+    var boxId = target === 'w4' ? 'w4ProdResults' : 'w3ProductoResults';
+    var box = document.getElementById(boxId);
+    if (!box || !state.data) return;
+
+    var q = String(query || '').trim().toUpperCase();
+    var prods = state.data.catalogos.productosCompact || [];
+    var matches = [];
+    for (var i = 0; i < prods.length; i++) {
+      var p = prods[i]; // [codigo, glosa, subcat, ctaCosto, ctaExist, um, idHex]
+      if (!q || p[0].toUpperCase().indexOf(q) !== -1 || p[1].toUpperCase().indexOf(q) !== -1 || p[2].toUpperCase().indexOf(q) !== -1) {
+        matches.push(p);
+        if (matches.length >= 30) break;
+      }
+    }
+
+    if (matches.length === 0) {
+      box.innerHTML = '<div class="autocomplete-item text-[#4B5563] dark:text-[#D1D5DB]">Sin productos coincidentes</div>';
+    } else {
+      box.innerHTML = matches.map(function(p, idx) {
+        return '<div class="autocomplete-item" onclick="selectProductoFromSearch(\'' + target + '\',\'' + escapeJs(p[0]) + '\')">' +
+          '<div class="flex items-center justify-between gap-2">' +
+          '<span class="font-mono font-bold text-[#E88700]">' + escapeHtml(p[0]) + '</span>' +
+          '<span class="text-[10px] font-mono text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(p[2] || '') + '</span>' +
+          '</div>' +
+          '<div class="truncate">' + escapeHtml(p[1]) + '</div>' +
+          '</div>';
+      }).join('');
+    }
+    box.classList.remove('hidden');
+  };
+
+  window.selectProductoFromSearch = function(target, codigoProducto) {
+    var prod = findProductoByCodigo(codigoProducto);
+    if (!prod) return;
+    // prod: [codigo, glosa, subcat, ctaCosto, ctaExist, um]
+    if (target === 'w4') {
+      document.getElementById('w4ProdSearch').value = prod[0] + ' — ' + prod[1];
+      document.getElementById('w4ProdSearch').dataset.selectedCode = prod[0];
+      document.getElementById('w4ProdResults').classList.add('hidden');
+      return;
+    }
+
+    var exp = state.wizard.currentExpense;
+    exp.idProducto = prod[0];
+    exp.descripcionProducto = prod[1];
+    exp.subcategoria = prod[2] || '';
+    exp.cuentaCosto = prod[3] || '';
+    exp.cuentaExistencia = prod[4] || '';
+
+    var reqBod = getSelectedReqBodega();
+    var suggested = (reqBod === 'SI' && prod[4]) ? prod[4] : (prod[3] || prod[4] || '');
+    exp.cuentaContable = suggested;
+
+    document.getElementById('w3ProductoSearch').value = prod[0] + ' — ' + prod[1];
+    document.getElementById('w3ProductoSelected').textContent = 'CODIGO_PRODUCTO: ' + prod[0] + ' (' + (prod[5] || 'UN') + ')';
+    document.getElementById('w3Subcategoria').value = exp.subcategoria;
+    document.getElementById('w3CuentaSugerida').value = suggested;
+    document.getElementById('w3CuentaHint').textContent = 'Costo: ' + (prod[3] || '—') + ' | Existencia: ' + (prod[4] || '—');
+    document.getElementById('w3ProductoResults').classList.add('hidden');
+  };
+
+  function handleGlobalClickCloseAutocomplete(e) {
+    if (!e.target.closest('.relative')) {
+      ['w2ProveedorResults', 'w3ProductoResults', 'w4ProdResults'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+    }
+  }
+
+  /* ---- Compresión y lectura de fotos ---- */
+  window.onSelectFotoDocumento = function(input) {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    compressImageFile(file, 1400, 0.78, function(dataUrl) {
+      state.wizard.currentExpense.fotoDocBase64 = dataUrl;
+      var imgPrev = document.getElementById('w2FotoPreview');
+      imgPrev.src = dataUrl;
+      imgPrev.classList.remove('hidden');
+      document.getElementById('w2FotoStatus').textContent = file.name + ' (optimizada)';
+    });
+  };
+
+  window.onSelectRespaldoBodega = function(input) {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    compressImageFile(file, 1400, 0.78, function(dataUrl) {
+      state.wizard.currentExpense.respaldoBodegaBase64 = dataUrl;
+      document.getElementById('w4RespaldoStatus').textContent = file.name + ' (optimizada)';
+    });
+  };
+
+  window.previewCurrentDocPhoto = function() {
+    var exp = state.wizard.currentExpense;
+    var src = exp.fotoDocBase64 || resolveImgDisplayUrl(exp.fotoDocUrl);
+    if (!src) return;
+    openRespaldosGallery([{ title: 'Respaldo Documento', subtitle: exp.nombreProveedor || 'Documento', url: src }]);
+  };
+
+  window.onReqBodegaChange = function() {
+    var reqBod = getSelectedReqBodega();
+    state.wizard.currentExpense.ingresoBodega = reqBod;
+    var btnBodega = document.getElementById('btnW3GoBodega');
+    var btnAdd = document.getElementById('btnW3AddAnother');
+    var btnSum = document.getElementById('btnW3ToSummary');
+    if (btnBodega && btnAdd && btnSum) {
+      btnBodega.classList.toggle('hidden', reqBod !== 'SI');
+      btnAdd.classList.toggle('hidden', reqBod === 'SI');
+      btnSum.classList.toggle('hidden', reqBod === 'SI');
+    }
+
+    // Re-sugerir cuenta si ya hay producto seleccionado
+    var exp = state.wizard.currentExpense;
+    if (exp.idProducto) {
+      var suggested = (reqBod === 'SI' && exp.cuentaExistencia) ? exp.cuentaExistencia : (exp.cuentaCosto || exp.cuentaExistencia || '');
+      if (suggested) {
+        document.getElementById('w3CuentaSugerida').value = suggested;
+      }
+    }
+  };
+
+  function getSelectedReqBodega() {
+    var r = document.querySelector('input[name="w2ReqBodega"]:checked');
+    return r ? r.value : 'NO';
+  }
+
+  window.validateStep2AndNext = function() {
+    var exp = state.wizard.currentExpense;
+    if (!exp.rutProveedor) {
+      var rawSearch = document.getElementById('w2ProveedorSearch').value.trim();
+      if (!rawSearch) {
+        showToast('Selecciona un proveedor de 550_PROVEEDORES', true);
+        return;
+      }
+      exp.nombreProveedor = rawSearch;
+      exp.rutProveedor = '';
+    }
+    var tipoDoc = document.getElementById('w2TipoDoc').value;
+    var nDoc = document.getElementById('w2NumDoc').value.trim();
+    var monto = Number(document.getElementById('w2Monto').value || 0);
+    var fechaDoc = document.getElementById('w2FechaDoc').value;
+    var formaPago = document.getElementById('w2FormaPago').value;
+    var motivo = document.getElementById('w2Motivo').value.trim();
+
+    if (!tipoDoc || !nDoc || monto <= 0 || !fechaDoc || !formaPago || !motivo) {
+      showToast('Completa todos los campos obligatorios (*) del Paso 2', true);
+      return;
+    }
+    if (!exp.fotoDocBase64 && !exp.fotoDocUrl) {
+      showToast('Adjunta la foto del respaldo del documento', true);
+      return;
+    }
+
+    exp.tipoDoc = tipoDoc;
+    exp.nDoc = nDoc;
+    exp.monto = monto;
+    exp.fechaGasto = inputDateToCL(fechaDoc);
+    exp.formaPago = formaPago;
+    exp.motivo = motivo;
+    exp.ingresoBodega = getSelectedReqBodega();
+
+    goToStep(3);
+  };
+
+  window.onSelectComponente = function() {
+    var compId = document.getElementById('w3Componente').value;
+    var comp = (state.data.catalogos.componentes || []).find(function(c) { return String(c.id) === String(compId); });
+    document.getElementById('w3CentroCosto').value = comp ? comp.ceco : '';
+    document.getElementById('w3SubcentroCosto').value = comp ? comp.categoria : '';
+    document.getElementById('w3Unidad').value = comp ? comp.unidad : '';
+    document.getElementById('w3Subunidad').value = comp ? comp.subunidad : '';
+  };
+
+  function collectAndValidateStep3() {
+    var exp = state.wizard.currentExpense;
+    var proy = document.getElementById('w3Proyecto').value;
+    var compId = document.getElementById('w3Componente').value;
+    var cuenta = document.getElementById('w3CuentaSugerida').value.trim();
+
+    if (!exp.idProducto) {
+      showToast('Selecciona un producto/categoría de 100_MAESTRO_PRODUCTOS', true);
+      return false;
+    }
+    if (!proy || !compId) {
+      showToast('Selecciona Proyecto y Componente / CECO', true);
+      return false;
+    }
+
+    exp.cuentaContable = cuenta;
+    exp.idProyecto = proy;
+    exp.ceco = compId;
+    exp.centroCostoNombre = document.getElementById('w3CentroCosto').value;
+    exp.subcentroCosto = document.getElementById('w3SubcentroCosto').value;
+    exp.unidadNegocio = document.getElementById('w3Unidad').value;
+    exp.subunidadNegocio = document.getElementById('w3Subunidad').value;
+    return true;
+  }
+
+  window.validateStep3ToBodega = function() {
+    if (!collectAndValidateStep3()) return;
+    var exp = state.wizard.currentExpense;
+    if (!exp.itemsBodega || exp.itemsBodega.length === 0) {
+      exp.itemsBodega = [{
+        codigoProducto: exp.idProducto,
+        descripcionProducto: exp.descripcionProducto,
+        cantidad: 1,
+        costoUnit: Number(exp.monto || 0)
+      }];
+    }
+    renderBodegaItemsTable();
+    goToStep(4);
+  };
+
+  window.addBodegaItem = function() {
+    var searchEl = document.getElementById('w4ProdSearch');
+    var cod = searchEl.dataset.selectedCode || '';
+    if (!cod) {
+      var raw = searchEl.value.split('—')[0].trim();
+      var p = findProductoByCodigo(raw);
+      if (p) cod = p[0];
+    }
+    var prod = findProductoByCodigo(cod);
+    if (!prod) {
+      showToast('Selecciona un producto válido de 100_MAESTRO_PRODUCTOS', true);
+      return;
+    }
+    var cant = Number(document.getElementById('w4ProdCant').value || 0);
+    var costo = Number(document.getElementById('w4ProdCosto').value || 0);
+    if (cant <= 0) {
+      showToast('La cantidad debe ser mayor a 0', true);
+      return;
+    }
+
+    state.wizard.currentExpense.itemsBodega.push({
+      codigoProducto: prod[0],
+      descripcionProducto: prod[1],
+      cantidad: cant,
+      costoUnit: costo
+    });
+    searchEl.value = '';
+    searchEl.dataset.selectedCode = '';
+    document.getElementById('w4ProdCant').value = '1';
+    document.getElementById('w4ProdCosto').value = '';
+    renderBodegaItemsTable();
+  };
+
+  function removeBodegaItem(idx) {
+    state.wizard.currentExpense.itemsBodega.splice(idx, 1);
+    renderBodegaItemsTable();
+  }
+
+  function renderBodegaItemsTable() {
+    var tbody = document.getElementById('w4ItemsTbody');
+    if (!tbody) return;
+    var items = state.wizard.currentExpense.itemsBodega || [];
+    if (items.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="py-3 text-center text-[#4B5563] dark:text-[#D1D5DB]">Sin productos agregados</td></tr>';
+      return;
+    }
+    tbody.innerHTML = items.map(function(it, idx) {
+      return '<tr>' +
+        '<td class="py-2 pr-2 font-mono font-bold text-[#E88700]">' + escapeHtml(it.codigoProducto) + '</td>' +
+        '<td class="py-2 pr-2">' + escapeHtml(it.descripcionProducto) + '</td>' +
+        '<td class="py-2 pr-2 num-cell">' + it.cantidad + '</td>' +
+        '<td class="py-2 pr-2 num-cell">' + fmtCL(it.costoUnit || 0) + '</td>' +
+        '<td class="py-2 text-right"><button type="button" onclick="window.__rmBodItem(' + idx + ')" class="text-rose-500 font-semibold hover:underline">Quitar</button></td>' +
+        '</tr>';
+    }).join('');
+  }
+  window.__rmBodItem = removeBodegaItem;
+
+  window.saveCurrentExpenseAndContinue = function(addAnother) {
+    if (!collectAndValidateStep3()) return;
+    var exp = state.wizard.currentExpense;
+    if (exp.ingresoBodega === 'SI') {
+      exp.encargadoBodegaId = document.getElementById('w4Encargado').value;
+      exp.bodegaNombre = document.getElementById('w4BodegaNombre').value || 'PRINCIPAL';
+      exp.estadoRecepcion = document.getElementById('w4EstadoRecep').value || 'PENDIENTE';
+      if (!exp.itemsBodega || exp.itemsBodega.length === 0) {
+        showToast('Agrega al menos 1 producto para bodega', true);
+        return;
+      }
+    }
+
+    var cloned = JSON.parse(JSON.stringify(exp));
+    if (state.wizard.editingIndex >= 0) {
+      state.wizard.gastos[state.wizard.editingIndex] = cloned;
+      showToast('Gasto actualizado');
+    } else {
+      state.wizard.gastos.push(cloned);
+      showToast('Gasto agregado a la rendición');
+    }
+    updateSidebarCounters();
+
+    if (addAnother) {
+      beginAddExpense();
+    } else {
+      goToStep(5);
+    }
+  };
+
+  function renderWizardSidebarExpenses() {
+    var wrap = document.getElementById('wizGastosList');
+    if (!wrap) return;
+    var gastos = state.wizard.gastos || [];
+    var total = gastos.reduce(function(a, g) { return a + Number(g.monto || 0); }, 0);
+    var asig = getWizardFondoAsig();
+    var saldo = asig - total;
+
+    setText('wizResumenMini', gastos.length + ' gastos · ' + fmtCL(total));
+    setText('wizSideAsig', fmtCL(asig));
+    setText('wizSideTotal', fmtCL(total));
+    setText('wizSideSaldo', fmtCL(saldo));
+
+    if (gastos.length === 0) {
+      wrap.innerHTML = '<div class="neumann-subpanel p-4 text-xs text-center text-[#4B5563] dark:text-[#D1D5DB]">Aún no agregas gastos. Usa "+ Agregar gasto" en el Paso 1.</div>';
+      return;
+    }
+
+    wrap.innerHTML = gastos.map(function(g, idx) {
+      return '<div class="neumann-subpanel p-3 space-y-1.5 text-xs">' +
+        '<div class="flex items-start justify-between gap-2">' +
+        '<div class="font-bold truncate">' + escapeHtml(g.nombreProveedor || 'Proveedor') + '</div>' +
+        '<span class="font-mono font-bold text-[#E88700] shrink-0">' + fmtCL(g.monto) + '</span>' +
+        '</div>' +
+        '<div class="text-[11px] font-mono text-[#4B5563] dark:text-[#D1D5DB] truncate">' +
+        escapeHtml(g.tipoDoc + ' ' + g.nDoc + ' · ' + g.idProducto) +
+        '</div>' +
+        '<div class="flex items-center justify-between pt-1">' +
+        '<div>' +
+        (g.ingresoBodega === 'SI'
+          ? '<span class="px-1.5 py-0.5 rounded-[3px] text-[10px] font-bold bg-[#3B6E8C]/15 text-[#3B6E8C] border border-[#3B6E8C]/30">BODEGA</span>'
+          : '<span class="px-1.5 py-0.5 rounded-[3px] text-[10px] font-bold bg-[#E2E5E9] dark:bg-[#24282C]">DIRECTO</span>') +
+        '</div>' +
+        '<div class="flex gap-2.5">' +
+        '<button type="button" onclick="window.__editExp(' + idx + ')" class="text-[#E88700] font-semibold hover:underline">Editar</button>' +
+        '<button type="button" onclick="window.__delExp(' + idx + ')" class="text-rose-500 font-semibold hover:underline">Quitar</button>' +
+        '</div>' +
+        '</div>' +
+        '</div>';
+    }).join('');
+  }
+  window.__editExp = editWizardExpense;
+  window.__delExp = deleteWizardExpense;
+
+  function getWizardFondoAsig() {
+    var sel = document.querySelector('input[name="w1Tipo"]:checked');
+    var tipo = sel ? sel.value : 'FONDO POR RENDIR';
+    if (tipo === 'REEMBOLSO') return 0;
+    return Number(document.getElementById('w1FondoAsig').value || 0);
+  }
+
+  function refreshStep5And6Summaries() {
+    var gastos = state.wizard.gastos || [];
+    var total = gastos.reduce(function(a, g) { return a + Number(g.monto || 0); }, 0);
+    var asig = getWizardFondoAsig();
+    var diff = asig - total;
+
+    setText('w5NumGastos', gastos.length);
+    setText('w5FondoAsig', fmtCL(asig));
+    setText('w5TotalRendido', fmtCL(total));
+
+    var diffLabel = fmtCL(diff);
+    if (diff > 0) diffLabel += ' (A devolver)';
+    else if (diff < 0) diffLabel += ' (A reembolsar)';
+    else diffLabel += ' (Cuadrado)';
+    setText('w5Diferencia', diffLabel);
+
+    setText('w5EstadoTag', state.wizard.estado || 'BORRADOR');
+    setText('w6EstadoTag', state.wizard.estado || 'BORRADOR');
+    setText('w6FolioPreview', state.wizard.idInformeGasto || 'Se generará al guardar');
+    var trab = findWorker(document.getElementById('w1Trabajador').value);
+    setText('w6TrabPreview', trab ? (trab.nombre + ' · ' + (trab.cargo || '')) : 'Sin trabajador');
+    setText('w6TotalesPreview', gastos.length + ' gastos · Total: ' + fmtCL(total) + ' · Asignado: ' + fmtCL(asig));
+  }
+
+  /* ---- Guardar Rendición (Paso 5) y Enviar a Aprobación (Paso 6) ---- */
+  window.persistRendicion = function(estadoTarget, goNextStep6) {
+    if (!validateStep1()) return;
+    if ((state.wizard.gastos || []).length === 0) {
+      showToast('Agrega al menos un gasto antes de guardar la rendición', true);
+      return;
+    }
+
+    var firmaB64 = '';
+    if (!isSignaturePadEmpty('trab')) {
+      firmaB64 = getSignaturePadDataUrl('trab');
+    } else if (goNextStep6 && !state.wizard.firmaTrabajadorUrl) {
+      showToast('Dibuja la firma del trabajador antes de generar el informe', true);
+      return;
+    }
+
+    var trab = findWorker(document.getElementById('w1Trabajador').value);
+    var selTipo = document.querySelector('input[name="w1Tipo"]:checked');
+    var tipoRend = selTipo ? selTipo.value : 'FONDO POR RENDIR';
+
+    var payload = {
+      cabecera: {
+        idInformeRend: state.wizard.idInformeRend || '',
+        idInformeGasto: state.wizard.idInformeGasto || '',
+        idTrabajador: document.getElementById('w1Trabajador').value,
+        nombreTrabajador: trab ? trab.nombre : '',
+        cargo: trab ? trab.cargo : '',
+        fecha: inputDateToCL(document.getElementById('w1Fecha').value),
+        tipoRendicion: tipoRend,
+        valorAsig: getWizardFondoAsig(),
+        observaciones: document.getElementById('w1Obs').value.trim(),
+        estado: estadoTarget || 'BORRADOR',
+        idAprobador: document.getElementById('w6Aprobador').value || '',
+        firmaTrabajadorUrl: state.wizard.firmaTrabajadorUrl || '',
+        firmaTrabajadorBase64: firmaB64
+      },
+      gastos: state.wizard.gastos
+    };
+
+    showLoading('Guardando rendición y subiendo respaldos a Drive...');
+    google.script.run
+      .withSuccessHandler(function(res) {
+        hideLoading();
+        state.wizard.idInformeRend = res.idInformeRend;
+        state.wizard.idInformeGasto = res.folio;
+        state.wizard.estado = res.estado;
+        if (res.cabecera && res.cabecera.FIRMA_TRABAJADOR) {
+          state.wizard.firmaTrabajadorUrl = res.cabecera.FIRMA_TRABAJADOR;
+        }
+        if (res.gastos) {
+          // Sincronizar URLs Drive e ID_ENTRADA_BODEGA devueltos por backend
+          res.gastos.forEach(function(sg, i) {
+            if (state.wizard.gastos[i]) {
+              state.wizard.gastos[i].idRendicion = sg.ID_RENDICION;
+              state.wizard.gastos[i].fotoDocUrl = sg.FOTO_DOC;
+              state.wizard.gastos[i].fotoDocBase64 = '';
+              state.wizard.gastos[i].idEntradaBodega = sg.ID_ENTRADA_BODEGA;
+              state.wizard.gastos[i].estadoBodega = sg.ESTADO_BODEGA;
+            }
+          });
+        }
+
+        // Refrescar lista en background
+        refreshDataQuiet();
+        showToast('Rendición ' + res.folio + ' guardada');
+        if (goNextStep6) {
+          goToStep(6);
+        } else {
+          syncWizardUI();
+        }
+      })
+      .withFailureHandler(function(err) {
+        hideLoading();
+        showToast('Error al guardar: ' + (err.message || err), true);
+      })
+      .guardarRendicion(payload);
+  };
+
+  window.sendCurrentToApproval = function() {
+    var aprobId = document.getElementById('w6Aprobador').value;
+    if (!aprobId) {
+      showToast('Selecciona un aprobador designado', true);
+      return;
+    }
+    if (!state.wizard.idInformeRend) {
+      showToast('Primero guarda la rendición en el Paso 5', true);
+      return;
+    }
+
+    var fakeRecord = buildWizardAsRendicionObject();
+    var htmlPdf = buildStandalonePrintHtml(fakeRecord, aprobId);
+
+    showLoading('Generando PDF en Drive y enviando notificación por correo...');
+    google.script.run
+      .withSuccessHandler(function(res) {
+        hideLoading();
+        state.wizard.estado = res.estado;
+        syncWizardUI();
+        refreshAllData(false);
+        showToast('Enviado a aprobación (' + res.folio + ')' + (res.mailSent ? ' · Correo enviado' : ''));
+        switchView('mis-rendiciones');
+      })
+      .withFailureHandler(function(err) {
+        hideLoading();
+        showToast('Error al enviar a aprobación: ' + (err.message || err), true);
+      })
+      .enviarAAprobacion({
+        idInformeRend: state.wizard.idInformeRend,
+        idAprobador: aprobId,
+        generarPdfHtml: htmlPdf
+      });
+  };
+
+  window.openCurrentReportModal = function() {
+    var rec = buildWizardAsRendicionObject();
+    switchView('informes');
+    renderInformeHtmlInto('informePrintableArea', rec);
+  };
+
+  window.printCurrentReport = function() {
+    var rec = buildWizardAsRendicionObject();
+    renderInformeHtmlInto('informePrintableArea', rec);
+    switchView('informes');
+    setTimeout(printReport, 150);
+  };
+
+  function buildWizardAsRendicionObject() {
+    var trab = findWorker(document.getElementById('w1Trabajador').value);
+    var selTipo = document.querySelector('input[name="w1Tipo"]:checked');
+    var gastos = state.wizard.gastos || [];
+    var total = gastos.reduce(function(a, g) { return a + Number(g.monto || 0); }, 0);
+    var asig = getWizardFondoAsig();
+    return {
+      idInformeRend: state.wizard.idInformeRend || 'BORRADOR',
+      idInformeGasto: state.wizard.idInformeGasto || 'BORRADOR',
+      fecha: inputDateToCL(document.getElementById('w1Fecha').value),
+      idTrabajador: trab ? trab.rut : '',
+      nombreTrabajador: trab ? trab.nombre : '',
+      cargo: trab ? trab.cargo : '',
+      tipoRendicion: selTipo ? selTipo.value : 'FONDO POR RENDIR',
+      valorAsig: asig,
+      totalRendicion: total,
+      diferencia: asig - total,
+      observaciones: document.getElementById('w1Obs').value.trim(),
+      estado: state.wizard.estado || 'BORRADOR',
+      idAprobador: document.getElementById('w6Aprobador').value || '',
+      firmaTrabajador: state.wizard.firmaTrabajadorUrl || (!isSignaturePadEmpty('trab') ? getSignaturePadDataUrl('trab') : ''),
+      firmaAprobador: '',
+      gastos: gastos
+    };
+  }
+
+  /* ========================================================================
+     VISTA 3: MIS RENDICIONES
+     ======================================================================== */
+
+  window.clearMisRendFilters = function() {
+    document.getElementById('fMisTexto').value = '';
+    document.getElementById('fMisTrabajador').value = '';
+    document.getElementById('fMisEstado').value = '';
+    document.getElementById('fMisTipo').value = '';
+    renderMisRendiciones();
+  };
+
+  function getFilteredRendiciones() {
+    var list = state.data ? (state.data.rendiciones || []) : [];
+    var txt = (document.getElementById('fMisTexto').value || '').trim().toUpperCase();
+    var trab = document.getElementById('fMisTrabajador').value;
+    var est = document.getElementById('fMisEstado').value;
+    var tipo = document.getElementById('fMisTipo').value;
+
+    return list.filter(function(r) {
+      if (trab && String(r.idTrabajador) !== String(trab)) return false;
+      if (est && String(r.estado) !== String(est)) return false;
+      if (tipo && String(r.tipoRendicion) !== String(tipo)) return false;
+      if (txt) {
+        var hay = (r.idInformeGasto + ' ' + r.nombreTrabajador + ' ' + r.observaciones).toUpperCase();
+        if (hay.indexOf(txt) === -1) return false;
+      }
+      return true;
+    });
+  }
+
+  window.renderMisRendiciones = function() {
+    if (!state.data) return;
+    var all = state.data.rendiciones || [];
+    var filtered = getFilteredRendiciones();
+    setText('misRendCounter', 'Mostrando ' + filtered.length + ' de ' + all.length + ' registros');
+
+    var tbody = document.getElementById('tbodyMisRendiciones');
+    if (!tbody) return;
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-6 text-center text-[#4B5563] dark:text-[#D1D5DB]">Sin resultados para los filtros aplicados.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(function(r) {
+      var pagBadge = r.pagado === 'SI'
+        ? '<span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase bg-[#2E7D5B]/15 text-[#2E7D5B] border border-[#2E7D5B]/30">SI</span>'
+        : '<span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase bg-[#E2E5E9]/70 dark:bg-[#24282C]">NO</span>';
+
+      return '<tr class="hover:bg-[#FFF6E8]/60 dark:hover:bg-[#E88700]/10">' +
+        '<td class="px-4 py-2.5 font-mono font-bold text-[#E88700]">' + escapeHtml(r.idInformeGasto || r.idInformeRend) + '</td>' +
+        '<td class="px-4 py-2.5 font-mono">' + escapeHtml(r.fecha) + '</td>' +
+        '<td class="px-4 py-2.5 font-semibold">' + escapeHtml(r.nombreTrabajador) + '</td>' +
+        '<td class="px-4 py-2.5">' + escapeHtml(r.tipoRendicion) + '</td>' +
+        '<td class="px-4 py-2.5 num-cell">' + fmtCL(r.valorAsig) + '</td>' +
+        '<td class="px-4 py-2.5 num-cell font-bold">' + fmtCL(r.totalRendicion) + '</td>' +
+        '<td class="px-4 py-2.5 num-cell">' + fmtCL(r.diferencia) + '</td>' +
+        '<td class="px-4 py-2.5">' + renderEstadoBadge(r.estado) + '</td>' +
+        '<td class="px-4 py-2.5">' + pagBadge + '</td>' +
+        '<td class="px-4 py-2.5 no-print whitespace-nowrap space-x-2">' +
+        '<button type="button" onclick="loadRendicionIntoWizard(\'' + escapeJs(r.idInformeRend) + '\')" class="text-[#E88700] font-semibold hover:underline">Editar</button>' +
+        '<button type="button" onclick="openRendicionRespaldos(\'' + escapeJs(r.idInformeRend) + '\')" class="text-[#3B6E8C] font-semibold hover:underline">Respaldos</button>' +
+        '<button type="button" onclick="openRendicionInforme(\'' + escapeJs(r.idInformeRend) + '\')" class="font-semibold hover:underline">Informe</button>' +
+        '</td>' +
+        '</tr>';
+    }).join('');
+  };
+
+  /* ========================================================================
+     VISTA 4: APROBACIONES
+     ======================================================================== */
+
+  window.renderAprobacionesList = function() {
+    if (!state.data) return;
+    var wrap = document.getElementById('aprobListWrap');
+    if (!wrap) return;
+    var filtro = document.getElementById('fAprobFiltro').value;
+    var rends = (state.data.rendiciones || []).filter(function(r) {
+      if (filtro === 'PENDIENTES') return r.estado === 'PENDIENTE DE APROBACIÓN';
+      if (filtro === 'APROBADO') return r.estado === 'APROBADO';
+      if (filtro === 'RECHAZADO') return r.estado === 'RECHAZADO';
+      return true;
+    });
+
+    if (rends.length === 0) {
+      wrap.innerHTML = '<div class="p-6 text-xs text-center text-[#4B5563] dark:text-[#D1D5DB]">No hay rendiciones en este estado.</div>';
+      document.getElementById('aprobDetailPanel').innerHTML = '<p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">Sin elementos seleccionados.</p>';
+      return;
+    }
+
+    if (!state.selectedAprobId || !rends.some(function(r) { return r.idInformeRend === state.selectedAprobId; })) {
+      state.selectedAprobId = rends[0].idInformeRend;
+    }
+
+    wrap.innerHTML = rends.map(function(r) {
+      var active = r.idInformeRend === state.selectedAprobId;
+      return '<button type="button" onclick="selectAprobItem(\'' + escapeJs(r.idInformeRend) + '\')" class="w-full text-left p-4 transition ' +
+        (active ? 'bg-[#FFF6E8] dark:bg-[#E88700]/15 border-l-4 border-l-[#E88700]' : 'hover:bg-[#F4F5F7] dark:hover:bg-[#24282C]') + '">' +
+        '<div class="flex items-center justify-between gap-2">' +
+        '<span class="font-mono text-xs font-bold text-[#E88700]">' + escapeHtml(r.idInformeGasto || r.idInformeRend) + '</span>' +
+        renderEstadoBadge(r.estado) +
+        '</div>' +
+        '<div class="text-xs font-bold mt-1">' + escapeHtml(r.nombreTrabajador) + '</div>' +
+        '<div class="flex items-center justify-between text-[11px] font-mono text-[#4B5563] dark:text-[#D1D5DB] mt-1">' +
+        '<span>' + escapeHtml(r.fecha) + ' · ' + (r.gastos ? r.gastos.length : 0) + ' docs</span>' +
+        '<span class="font-bold text-[#14171A] dark:text-white">' + fmtCL(r.totalRendicion) + '</span>' +
+        '</div>' +
+        '</button>';
+    }).join('');
+
+    renderAprobacionDetail(findRendicion(state.selectedAprobId));
+  };
+
+  window.selectAprobItem = function(id) {
+    state.selectedAprobId = id;
+    renderAprobacionesList();
+  };
+
+  function renderAprobacionDetail(r) {
+    var panel = document.getElementById('aprobDetailPanel');
+    if (!panel || !r) return;
+    var aprobador = findWorker(r.idAprobador);
+
+    var gastosRows = (r.gastos || []).map(function(g, idx) {
+      return '<tr>' +
+        '<td class="py-2 pr-2 font-mono">' + (idx + 1) + '</td>' +
+        '<td class="py-2 pr-2">' + escapeHtml(g.nombreProveedor) + '<div class="text-[10px] font-mono text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(g.tipoDoc + ' ' + g.nDoc) + '</div></td>' +
+        '<td class="py-2 pr-2 font-mono text-[11px]">' + escapeHtml(g.idProducto) + '<div class="text-[10px] text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(g.idProyecto + ' · ' + (g.centroCostoNombre || g.ceco)) + '</div></td>' +
+        '<td class="py-2 pr-2 num-cell font-bold">' + fmtCL(g.monto) + '</td>' +
+        '<td class="py-2 text-right">' +
+        (g.fotoDoc ? '<button type="button" onclick="openSingleRespaldo(\'' + escapeJs(g.fotoDoc) + '\',\'' + escapeJs(g.nombreProveedor) + '\')" class="text-[#3B6E8C] font-semibold hover:underline">Ver foto</button>' : '—') +
+        '</td>' +
+        '</tr>';
+    }).join('');
+
+    panel.innerHTML =
+      '<div class="space-y-5">' +
+      '<div class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">' +
+      '<div>' +
+      '<div class="text-xs font-mono font-bold text-[#E88700]">' + escapeHtml(r.idInformeGasto || r.idInformeRend) + '</div>' +
+      '<h3 class="text-lg font-bold">' + escapeHtml(r.nombreTrabajador) + '</h3>' +
+      '<p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(r.cargo) + ' · ' + escapeHtml(r.tipoRendicion) + ' · Aprobador: ' + escapeHtml(aprobador ? aprobador.nombre : (r.idAprobador || 'Sin asignar')) + '</p>' +
+      '</div>' +
+      '<div class="flex items-center gap-2">' +
+      renderEstadoBadge(r.estado) +
+      '<button type="button" onclick="openRendicionRespaldos(\'' + escapeJs(r.idInformeRend) + '\')" class="btn-secondary px-3 py-1.5 text-xs font-semibold">Galería respaldos</button>' +
+      '</div>' +
+      '</div>' +
+
+      '<div class="grid grid-cols-3 gap-3 text-xs">' +
+      '<div class="neumann-subpanel p-3"><div class="text-[10px] uppercase text-[#4B5563] dark:text-[#D1D5DB]">Asignado</div><div class="font-mono font-bold text-sm mt-1">' + fmtCL(r.valorAsig) + '</div></div>' +
+      '<div class="neumann-subpanel p-3"><div class="text-[10px] uppercase text-[#4B5563] dark:text-[#D1D5DB]">Rendido</div><div class="font-mono font-bold text-sm text-[#E88700] mt-1">' + fmtCL(r.totalRendicion) + '</div></div>' +
+      '<div class="neumann-subpanel p-3"><div class="text-[10px] uppercase text-[#4B5563] dark:text-[#D1D5DB]">Diferencia</div><div class="font-mono font-bold text-sm mt-1">' + fmtCL(r.diferencia) + '</div></div>' +
+      '</div>' +
+
+      '<div class="table-scroll">' +
+      '<table class="w-full text-left border-collapse text-xs">' +
+      '<thead class="border-b border-[#E2E5E9] dark:border-[#2E3338] text-[10px] uppercase text-[#4B5563] dark:text-[#D1D5DB]">' +
+      '<tr><th class="py-2 pr-2">#</th><th class="py-2 pr-2">Proveedor / Doc</th><th class="py-2 pr-2">Producto / Imputación</th><th class="py-2 pr-2 text-right">Monto</th><th class="py-2 text-right">Respaldo</th></tr>' +
+      '</thead>' +
+      '<tbody class="divide-y divide-[#E2E5E9] dark:divide-[#2E3338]">' + gastosRows + '</tbody>' +
+      '</table>' +
+      '</div>' +
+
+      '<div class="space-y-3 pt-3 border-t border-[#E2E5E9] dark:border-[#2E3338]">' +
+      '<div>' +
+      '<label class="neumann-label">Observaciones de aprobación / rechazo</label>' +
+      '<textarea id="aprobObsInput" rows="2" class="neumann-input" placeholder="Comentarios para el trabajador...">' + escapeHtml(r.obsAprobacion || '') + '</textarea>' +
+      '</div>' +
+      '<div>' +
+      '<div class="flex items-center justify-between mb-1"><label class="neumann-label mb-0">Firma del aprobador</label>' +
+      '<button type="button" onclick="clearSignaturePad(\'aprob\')" class="text-xs font-semibold text-[#E88700] hover:underline">Limpiar firma</button></div>' +
+      '<canvas id="sigPadAprob" width="600" height="140" class="signature-pad w-full h-32"></canvas>' +
+      '</div>' +
+      '<div class="flex flex-wrap items-center justify-between gap-3 pt-2">' +
+      '<div class="flex items-center gap-2 text-xs">' +
+      '<span class="font-semibold">Estado pago:</span>' +
+      '<button type="button" onclick="togglePagadoUI(\'' + escapeJs(r.idInformeRend) + '\',\'' + (r.pagado === 'SI' ? 'NO' : 'SI') + '\')" class="btn-secondary px-3 py-1.5 text-xs font-semibold">' +
+      (r.pagado === 'SI' ? 'Pagado: SI (cambiar a NO)' : 'Pagado: NO (marcar Pagado)') +
+      '</button>' +
+      '</div>' +
+      '<div class="flex gap-2">' +
+      '<button type="button" onclick="submitAprobDecision(\'' + escapeJs(r.idInformeRend) + '\',\'RECHAZADO\')" class="px-4 py-2 rounded-[4px] bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Rechazar</button>' +
+      '<button type="button" onclick="submitAprobDecision(\'' + escapeJs(r.idInformeRend) + '\',\'APROBADO\')" class="px-5 py-2 rounded-[4px] bg-[#2E7D5B] hover:opacity-90 text-white text-xs font-bold">Aprobar rendición</button>' +
+      '</div>' +
+      '</div>' +
+      '</div>' +
+      '</div>';
+
+    setupSignatureCanvas('aprob', 'sigPadAprob');
+  }
+
+  window.submitAprobDecision = function(idInformeRend, decision) {
+    var obs = document.getElementById('aprobObsInput').value.trim();
+    if (decision === 'RECHAZADO' && !obs) {
+      showToast('Indica el motivo del rechazo en Observaciones', true);
+      return;
+    }
+    var firmaB64 = !isSignaturePadEmpty('aprob') ? getSignaturePadDataUrl('aprob') : '';
+
+    showLoading('Procesando ' + decision + '...');
+    google.script.run
+      .withSuccessHandler(function() {
+        hideLoading();
+        showToast('Rendición marcada como ' + decision);
+        refreshAllData(false);
+      })
+      .withFailureHandler(function(err) {
+        hideLoading();
+        showToast('Error al procesar: ' + (err.message || err), true);
+      })
+      .procesarAprobacion({
+        idInformeRend: idInformeRend,
+        decision: decision,
+        obsAprobacion: obs,
+        firmaAprobadorBase64: firmaB64
+      });
+  };
+
+  window.togglePagadoUI = function(idInformeRend, nextVal) {
+    showLoading('Actualizando estado de pago...');
+    google.script.run
+      .withSuccessHandler(function() {
+        hideLoading();
+        showToast('Estado PAGADO actualizado a ' + nextVal);
+        refreshAllData(false);
+      })
+      .withFailureHandler(function(err) {
+        hideLoading();
+        showToast('Error: ' + (err.message || err), true);
+      })
+      .marcarPagado(idInformeRend, nextVal);
+  };
+
+  /* ========================================================================
+     VISTA 5: BODEGA
+     ======================================================================== */
+
+  window.renderBodegaView = function() {
+    if (!state.data) return;
+    var wrap = document.getElementById('bodegaListWrap');
+    if (!wrap) return;
+    var fEst = document.getElementById('fBodegaEstado').value;
+    var entradas = (state.data.entradasBodega || []).filter(function(e) {
+      if (!fEst) return true;
+      return (e.estadoRecepcion || 'PENDIENTE') === fEst;
+    });
+
+    if (entradas.length === 0) {
+      wrap.innerHTML = '<div class="neumann-panel p-6 text-xs text-center text-[#4B5563] dark:text-[#D1D5DB]">No hay entradas de bodega en este estado.</div>';
+      return;
+    }
+
+    wrap.innerHTML = entradas.map(function(e) {
+      var itemsHtml = (e.items || []).map(function(it) {
+        return '<tr>' +
+          '<td class="py-1.5 pr-2 font-mono font-bold text-[#E88700]">' + escapeHtml(it.idProducto) + '</td>' +
+          '<td class="py-1.5 pr-2">' + escapeHtml(it.descripcionProducto) + '</td>' +
+          '<td class="py-1.5 pr-2 num-cell">' + it.cantidad + '</td>' +
+          '<td class="py-1.5 num-cell">' + fmtCL(it.costoTotal) + '</td>' +
+          '</tr>';
+      }).join('');
+
+      return '<div class="neumann-panel p-5 space-y-3">' +
+        '<div class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#E2E5E9] dark:border-[#2E3338]">' +
+        '<div>' +
+        '<div class="flex items-center gap-2">' +
+        '<span class="font-mono text-xs font-bold text-[#E88700]">' + escapeHtml(e.idEntradaBodega) + '</span>' +
+        renderBodegaBadge(e.estadoRecepcion) +
+        '</div>' +
+        '<div class="text-sm font-bold mt-1">' + escapeHtml(e.razonSocial || 'Sin proveedor') + '</div>' +
+        '<div class="text-xs font-mono text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(e.fechaEntrada + ' · ' + e.tipoDocumento + ' N° ' + (e.nroDocProveedor || e.numeroDoc || '—') + ' · Bodega: ' + e.bodega) + '</div>' +
+        (e.observaciones ? '<div class="text-xs mt-1 text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(e.observaciones) + '</div>' : '') +
+        (e.detalleConflicto ? '<div class="text-xs mt-1 text-rose-500 font-semibold">Conflicto: ' + escapeHtml(e.detalleConflicto) + '</div>' : '') +
+        '</div>' +
+        '<div class="flex flex-col items-end gap-2">' +
+        '<div class="font-mono font-bold text-sm">' + fmtCL(e.valorTotal) + '</div>' +
+        '<div class="flex gap-2">' +
+        '<button type="button" onclick="openBodegaObsModal(\'' + escapeJs(e.idEntradaBodega) + '\',\'' + escapeJs(e.detalleConflicto || '') + '\')" class="btn-secondary px-3 py-1.5 text-xs font-semibold">Con observación</button>' +
+        '<button type="button" onclick="confirmarRecepcionBodega(\'' + escapeJs(e.idEntradaBodega) + '\')" class="px-3.5 py-1.5 rounded-[4px] bg-[#2E7D5B] text-white text-xs font-bold">Recepcionar OK</button>' +
+        '</div>' +
+        '</div>' +
+        '</div>' +
+        '<div class="table-scroll"><table class="w-full text-left text-xs">' +
+        '<thead class="text-[10px] uppercase text-[#4B5563] dark:text-[#D1D5DB] border-b border-[#E2E5E9] dark:border-[#2E3338]"><tr><th class="py-1.5 pr-2">CODIGO_PRODUCTO</th><th class="py-1.5 pr-2">Descripción</th><th class="py-1.5 pr-2 text-right">Cantidad</th><th class="py-1.5 text-right">Total</th></tr></thead>' +
+        '<tbody class="divide-y divide-[#E2E5E9] dark:divide-[#2E3338]">' + (itemsHtml || '<tr><td colspan="4" class="py-2 text-[#4B5563] dark:text-[#D1D5DB]">Sin ítems en 251_DET_ENTRADA_BOD</td></tr>') + '</tbody>' +
+        '</table></div>' +
+        '</div>';
+    }).join('');
+  };
+
+  window.confirmarRecepcionBodega = function(idEntrada) {
+    showLoading('Confirmando recepción en 250_ENTRADA_BODEGA...');
+    google.script.run
+      .withSuccessHandler(function() {
+        hideLoading();
+        showToast('Recepción confirmada');
+        refreshAllData(false);
+      })
+      .withFailureHandler(function(err) {
+        hideLoading();
+        showToast('Error: ' + (err.message || err), true);
+      })
+      .actualizarRecepcionBodega({
+        idEntradaBodega: idEntrada,
+        estadoRecepcion: 'RECEPCIONADO',
+        detalleConflicto: ''
+      });
+  };
+
+  window.openBodegaObsModal = function(idEntrada, currentText) {
+    document.getElementById('modalBodId').value = idEntrada;
+    document.getElementById('modalBodText').value = currentText || '';
+    document.getElementById('modalBodegaConflicto').classList.remove('hidden');
+  };
+
+  window.confirmBodegaObservacion = function() {
+    var idEnt = document.getElementById('modalBodId').value;
+    var txt = document.getElementById('modalBodText').value.trim();
+    if (!txt) {
+      showToast('Escribe el detalle de la observación', true);
+      return;
+    }
+    closeModal('modalBodegaConflicto');
+    showLoading('Registrando observación...');
+    google.script.run
+      .withSuccessHandler(function() {
+        hideLoading();
+        showToast('Observación registrada en Bodega');
+        refreshAllData(false);
+      })
+      .withFailureHandler(function(err) {
+        hideLoading();
+        showToast('Error: ' + (err.message || err), true);
+      })
+      .actualizarRecepcionBodega({
+        idEntradaBodega: idEnt,
+        estadoRecepcion: 'CON OBSERVACIÓN',
+        detalleConflicto: txt
+      });
+  };
+
+  /* ========================================================================
+     VISTA 6: INFORMES E IMPRESIÓN A4
+     ======================================================================== */
+
+  window.openRendicionInforme = function(idInformeRend) {
+    switchView('informes');
+    var sel = document.getElementById('infSelector');
+    if (sel) sel.value = idInformeRend;
+    renderInformeView();
+  };
+
+  window.renderInformeView = function() {
+    if (!state.data) return;
+    var sel = document.getElementById('infSelector');
+    var id = sel ? sel.value : '';
+    var r = id ? findRendicion(id) : (state.data.rendiciones && state.data.rendiciones[0]);
+    if (sel && r && !sel.value) sel.value = r.idInformeRend;
+    if (!r) {
+      document.getElementById('informePrintableArea').innerHTML = '<p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">No hay informes disponibles.</p>';
+      return;
+    }
+    renderInformeHtmlInto('informePrintableArea', r);
+  };
+
+  function renderInformeHtmlInto(targetId, r) {
+    var container = document.getElementById(targetId);
+    if (!container || !r) return;
+    var aprob = findWorker(r.idAprobador);
+
+    setText('printTitle', 'Informe de Rendición · ' + (r.idInformeGasto || r.idInformeRend));
+    setText('printMeta', r.nombreTrabajador + ' (' + (r.cargo || '') + ') · ' + r.tipoRendicion);
+    setText('printFecha', r.fecha || todayCLStr());
+
+    var rows = (r.gastos || []).map(function(g, i) {
+      return '<tr>' +
+        '<td class="px-3 py-2 font-mono">' + (i + 1) + '</td>' +
+        '<td class="px-3 py-2 font-mono">' + escapeHtml(g.fechaGasto) + '</td>' +
+        '<td class="px-3 py-2">' + escapeHtml(g.nombreProveedor) + '<div class="text-[10px] font-mono text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(g.tipoDoc + ' ' + g.nDoc) + '</div></td>' +
+        '<td class="px-3 py-2 font-mono text-[11px]">' + escapeHtml(g.idProducto) + ' — ' + escapeHtml(g.descripcionProducto) + '</td>' +
+        '<td class="px-3 py-2 text-[11px]">' + escapeHtml(g.idProyecto + ' / ' + (g.centroCostoNombre || g.ceco)) + '</td>' +
+        '<td class="px-3 py-2 font-mono">' + escapeHtml(g.cuentaContable || '—') + '</td>' +
+        '<td class="px-3 py-2 num-cell font-bold">' + fmtCL(g.monto) + '</td>' +
+        '</tr>';
+    }).join('');
+
+    var fTrabImg = resolveImgDisplayUrl(r.firmaTrabajador);
+    var fAprobImg = resolveImgDisplayUrl(r.firmaAprobador);
+
+    container.innerHTML =
+      '<div class="flex flex-wrap justify-between gap-4 pb-4 border-b border-[#E2E5E9] dark:border-[#2E3338]">' +
+      '<div>' +
+      '<div class="text-[11px] font-bold uppercase tracking-wider text-[#E88700]">Neumann — Plantas y Equipos Térmicos</div>' +
+      '<h2 class="text-xl font-bold mt-1">Informe de Rendición ' + escapeHtml(r.idInformeGasto || r.idInformeRend) + '</h2>' +
+      '<p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">Trabajador: <b>' + escapeHtml(r.nombreTrabajador) + '</b> (' + escapeHtml(formatRutSimple(r.idTrabajador)) + ') · Cargo: ' + escapeHtml(r.cargo) + '</p>' +
+      '</div>' +
+      '<div class="text-right text-xs space-y-1">' +
+      '<div>' + renderEstadoBadge(r.estado) + '</div>' +
+      '<div class="font-mono">Fecha: <b>' + escapeHtml(r.fecha) + '</b></div>' +
+      '<div class="font-mono">Tipo: <b>' + escapeHtml(r.tipoRendicion) + '</b></div>' +
+      '</div>' +
+      '</div>' +
+
+      '<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">' +
+      '<div class="neumann-subpanel p-3"><div class="text-[10px] uppercase text-[#4B5563] dark:text-[#D1D5DB]">Documentos</div><div class="font-mono font-bold text-sm mt-1">' + (r.gastos ? r.gastos.length : 0) + '</div></div>' +
+      '<div class="neumann-subpanel p-3"><div class="text-[10px] uppercase text-[#4B5563] dark:text-[#D1D5DB]">Fondo Asignado</div><div class="font-mono font-bold text-sm mt-1">' + fmtCL(r.valorAsig) + '</div></div>' +
+      '<div class="neumann-subpanel p-3"><div class="text-[10px] uppercase text-[#4B5563] dark:text-[#D1D5DB]">Total Rendido</div><div class="font-mono font-bold text-sm text-[#E88700] mt-1">' + fmtCL(r.totalRendicion) + '</div></div>' +
+      '<div class="neumann-subpanel p-3"><div class="text-[10px] uppercase text-[#4B5563] dark:text-[#D1D5DB]">Diferencia</div><div class="font-mono font-bold text-sm mt-1">' + fmtCL(r.diferencia) + '</div></div>' +
+      '</div>' +
+
+      '<div class="table-scroll"><table class="w-full text-left border-collapse text-xs">' +
+      '<thead class="bg-[#F4F5F7] dark:bg-[#0D0D0D] border-b border-[#E2E5E9] dark:border-[#2E3338] text-[10px] uppercase tracking-wider">' +
+      '<tr><th class="px-3 py-2">#</th><th class="px-3 py-2">Fecha</th><th class="px-3 py-2">Proveedor / Doc</th><th class="px-3 py-2">Producto (CODIGO_PRODUCTO)</th><th class="px-3 py-2">Proyecto / CECO</th><th class="px-3 py-2">Cuenta</th><th class="px-3 py-2 text-right">Monto</th></tr>' +
+      '</thead>' +
+      '<tbody class="divide-y divide-[#E2E5E9] dark:divide-[#2E3338]">' + rows + '</tbody>' +
+      '</table></div>' +
+
+      '<div class="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-[#E2E5E9] dark:border-[#2E3338] text-xs">' +
+      '<div class="neumann-subpanel p-4 text-center space-y-2">' +
+      '<div class="font-bold uppercase tracking-wider text-[10px] text-[#4B5563] dark:text-[#D1D5DB]">Firma Trabajador</div>' +
+      (fTrabImg ? '<img src="' + escapeHtml(fTrabImg) + '" class="h-20 mx-auto bg-white rounded-[4px] p-1 object-contain" />' : '<div class="h-16 flex items-center justify-center font-mono text-[11px] text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(r.firmaTrabajador || 'Sin firma') + '</div>') +
+      '<div class="font-semibold">' + escapeHtml(r.nombreTrabajador) + '</div>' +
+      '</div>' +
+      '<div class="neumann-subpanel p-4 text-center space-y-2">' +
+      '<div class="font-bold uppercase tracking-wider text-[10px] text-[#4B5563] dark:text-[#D1D5DB]">Firma Aprobador</div>' +
+      (fAprobImg ? '<img src="' + escapeHtml(fAprobImg) + '" class="h-20 mx-auto bg-white rounded-[4px] p-1 object-contain" />' : '<div class="h-16 flex items-center justify-center font-mono text-[11px] text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(r.firmaAprobador || 'Pendiente firma') + '</div>') +
+      '<div class="font-semibold">' + escapeHtml(aprob ? aprob.nombre : (r.idAprobador || 'Sin designar')) + '</div>' +
+      '</div>' +
+      '</div>';
+  }
+
+  function buildStandalonePrintHtml(r, aprobId) {
+    var aprob = findWorker(aprobId || r.idAprobador);
+    var rows = (r.gastos || []).map(function(g, i) {
+      return '<tr><td>' + (i + 1) + '</td><td>' + escapeHtml(g.fechaGasto) + '</td><td>' + escapeHtml(g.nombreProveedor + ' (' + g.tipoDoc + ' ' + g.nDoc + ')') + '</td><td>' + escapeHtml(g.idProducto + ' - ' + g.descripcionProducto) + '</td><td>' + escapeHtml(g.idProyecto + ' / ' + g.ceco) + '</td><td style="text-align:right;">' + fmtCL(g.monto) + '</td></tr>';
+    }).join('');
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:11px;color:#14171A;margin:24px;}h2{margin:0;color:#14171A;}table{width:100%;border-collapse:collapse;margin-top:12px;}th,td{border:1px solid #E2E5E9;padding:6px;text-align:left;}th{background:#F4F5F7;font-size:10px;text-transform:uppercase;}</style></head><body>' +
+      '<div style="border-bottom:3px solid #E88700;padding-bottom:8px;margin-bottom:12px;"><h2>NEUMANN — PLANTAS Y EQUIPOS TÉRMICOS</h2><div>Informe de Rendición · ' + escapeHtml(r.idInformeGasto || '') + '</div></div>' +
+      '<p><b>Trabajador:</b> ' + escapeHtml(r.nombreTrabajador) + ' | <b>Fecha:</b> ' + escapeHtml(r.fecha) + ' | <b>Tipo:</b> ' + escapeHtml(r.tipoRendicion) + '</p>' +
+      '<p><b>Aprobador Designado:</b> ' + escapeHtml(aprob ? aprob.nombre : '') + '</p>' +
+      '<table><thead><tr><th>#</th><th>Fecha</th><th>Proveedor / Doc</th><th>Producto</th><th>Proyecto / CECO</th><th style="text-align:right;">Monto</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<p style="margin-top:12px;"><b>Fondo Asignado:</b> ' + fmtCL(r.valorAsig) + ' | <b>Total Rendido:</b> ' + fmtCL(r.totalRendicion) + ' | <b>Diferencia:</b> ' + fmtCL(r.diferencia) + '</p>' +
+      '</body></html>';
+  }
+
+  /* ========================================================================
+     VISTA 7: CONFIGURACIÓN
+     ======================================================================== */
+
+  function renderConfigStatusView() {
+    if (!state.data) return;
+    var st = state.data.configStatus || {};
+    var cat = state.data.catalogos || {};
+    var el = document.getElementById('cfgStatusList');
+    if (!el) return;
+    el.innerHTML =
+      '<div>• Trabajadores activos (700_TRABAJADOR): <b>' + (cat.trabajadores ? cat.trabajadores.length : 0) + '</b></div>' +
+      '<div>• Aprobadores (col. APROBADOR): <b>' + (cat.aprobadoresCount || 0) + '</b></div>' +
+      '<div>• Bodegueros (col. PROCESOS): <b>' + (cat.bodegueros ? cat.bodegueros.length : 0) + '</b></div>' +
+      '<div>• Productos (100_MAESTRO_PRODUCTOS): <b>' + (cat.productosCompact ? cat.productosCompact.length : 0) + '</b></div>' +
+      '<div>• Proveedores (550_PROVEEDORES): <b>' + (cat.proveedoresCompact ? cat.proveedoresCompact.length : 0) + '</b></div>' +
+      '<div>• Proyectos activos (411_PROYECTOS): <b>' + (cat.proyectos ? cat.proyectos.length : 0) + '</b></div>' +
+      '<div>• Carpeta Drive (' + escapeHtml(st.driveFolderId || '') + '): <b>' + (st.driveOk ? ('Conectada (' + escapeHtml(st.driveName) + ')') : 'Sin acceso') + '</b></div>' +
+      '<div>• Columnas nuevas en 680_INFORME_RENDICION: <b>' + (st.missing680 && st.missing680.length ? ('Faltan: ' + st.missing680.join(', ')) : 'Completas') + '</b></div>' +
+      '<div>• Columnas nuevas en 681_DETALLE_RENDICION: <b>' + (st.missing681 && st.missing681.length ? ('Faltan: ' + st.missing681.join(', ')) : 'Completas') + '</b></div>';
+  }
+
+  window.runInitColumns = function() {
+    showLoading('Verificando y creando columnas nuevas en 680_RENDICIONES...');
+    google.script.run
+      .withSuccessHandler(function(res) {
+        hideLoading();
+        var added = (res.hoja680.added || []).concat(res.hoja681.added || []);
+        showToast(added.length ? ('Columnas agregadas: ' + added.join(', ')) : 'Todas las columnas ya existían');
+        refreshAllData(false);
+      })
+      .withFailureHandler(function(err) {
+        hideLoading();
+        showToast('Error al inicializar columnas: ' + (err.message || err), true);
+      })
+      .inicializarColumnasRendiciones();
+  };
+
+  window.saveSettingsUI = function() {
+    var fb = document.getElementById('cfgFallbackBodegaMail').value.trim();
+    var cc = document.getElementById('cfgNotifCcMail').value.trim();
+    showLoading('Guardando preferencias...');
+    google.script.run
+      .withSuccessHandler(function(res) {
+        hideLoading();
+        state.data.settings = res.settings;
+        showToast('Preferencias guardadas');
+      })
+      .withFailureHandler(function(err) {
+        hideLoading();
+        showToast('Error al guardar: ' + (err.message || err), true);
+      })
+      .guardarConfiguracion({ fallbackBodegaEmail: fb, notifCcEmail: cc });
+  };
+
+  /* ========================================================================
+     EXPORTACIÓN CSV (BOM UTF-8 + ;) E IMPRESIÓN A4
+     ======================================================================== */
+
+  window.exportActiveCsv = function() {
+    if (!state.data) return;
+    var rows = getFilteredRendiciones();
+    var lines = [['Folio', 'Fecha', 'RUT', 'Trabajador', 'Tipo', 'Fondo Asignado', 'Total Rendido', 'Diferencia', 'Estado', 'Pagado', 'Cant Gastos'].join(';')];
+    rows.forEach(function(r) {
+      lines.push([
+        csvCell(r.idInformeGasto || r.idInformeRend),
+        csvCell(r.fecha),
+        csvCell(r.idTrabajador),
+        csvCell(r.nombreTrabajador),
+        csvCell(r.tipoRendicion),
+        r.valorAsig || 0,
+        r.totalRendicion || 0,
+        r.diferencia || 0,
+        csvCell(r.estado),
+        csvCell(r.pagado),
+        r.gastos ? r.gastos.length : 0
+      ].join(';'));
+    });
+
+    var csvContent = '\uFEFF' + lines.join('\r\n');
+    var blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'Neumann_Rendiciones_' + todayInputStr() + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('CSV exportado con separador ;');
+  };
+
+  window.printReport = function() {
+    var wasDark = document.documentElement.classList.contains('dark');
+    if (wasDark) setTheme('light', true);
+    setTimeout(function() {
+      window.print();
+      if (wasDark) setTheme('dark', true);
+    }, 250);
+  };
+
+  /* ========================================================================
+     MODALES DE RESPALDOS Y CANVAS DE FIRMA
+     ======================================================================== */
+
+  window.openRespaldosModalCurrent = function() {
+    var items = (state.wizard.gastos || []).map(function(g, i) {
+      return {
+        title: '#' + (i + 1) + ' · ' + (g.tipoDoc || '') + ' ' + (g.nDoc || ''),
+        subtitle: (g.nombreProveedor || '') + ' · ' + fmtCL(g.monto),
+        url: g.fotoDocBase64 || resolveImgDisplayUrl(g.fotoDocUrl) || g.fotoDocUrl
+      };
+    });
+    openRespaldosGallery(items);
+  };
+
+  window.openRendicionRespaldos = function(idInformeRend) {
+    var r = findRendicion(idInformeRend);
+    if (!r) return;
+    var items = (r.gastos || []).map(function(g, i) {
+      return {
+        title: '#' + (i + 1) + ' · ' + (g.tipoDoc || '') + ' ' + (g.nDoc || ''),
+        subtitle: (g.nombreProveedor || '') + ' · ' + fmtCL(g.monto),
+        url: resolveImgDisplayUrl(g.fotoDoc) || g.fotoDoc
+      };
+    });
+    openRespaldosGallery(items);
+  };
+
+  window.openSingleRespaldo = function(url, title) {
+    openRespaldosGallery([{ title: title || 'Respaldo', subtitle: '', url: resolveImgDisplayUrl(url) || url }]);
+  };
+
+  function openRespaldosGallery(items) {
+    var body = document.getElementById('modalRespaldosBody');
+    if (!body) return;
+    if (!items || items.length === 0) {
+      body.innerHTML = '<p class="text-xs text-[#4B5563] dark:text-[#D1D5DB]">No hay respaldos adjuntos.</p>';
+    } else {
+      body.innerHTML = items.map(function(it) {
+        var isImg = it.url && (it.url.indexOf('data:image') === 0 || it.url.indexOf('http') === 0);
+        return '<div class="neumann-subpanel p-3 space-y-2">' +
+          '<div class="text-xs font-bold">' + escapeHtml(it.title) + '</div>' +
+          (it.subtitle ? '<div class="text-[11px] font-mono text-[#4B5563] dark:text-[#D1D5DB]">' + escapeHtml(it.subtitle) + '</div>' : '') +
+          (isImg
+            ? '<img src="' + escapeHtml(it.url) + '" class="w-full max-h-64 object-contain rounded-[4px] bg-black/10" />'
+            : '<div class="p-3 text-[11px] font-mono break-all bg-black/5 dark:bg-black/30 rounded-[4px]">Archivo AppSheet: ' + escapeHtml(it.url || 'Sin adjunto') + '</div>') +
+          '</div>';
+      }).join('');
+    }
+    document.getElementById('modalRespaldos').classList.remove('hidden');
+  }
+
+  window.closeModal = function(id) {
+    var el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  };
+
+  function setupSignatureCanvas(key, canvasId) {
+    var canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    var ctx = canvas.getContext('2d');
+    ctx.strokeStyle = '#14171A';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    var pad = state.sigPads[key];
+    pad.canvas = canvas;
+    pad.ctx = ctx;
+    pad.drawing = false;
+    pad.hasInk = false;
+
+    var getPos = function(ev) {
+      var rect = canvas.getBoundingClientRect();
+      var clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
+      var clientY = ev.touches ? ev.touches[0].clientY : ev.clientY;
+      return {
+        x: (clientX - rect.left) * (canvas.width / rect.width),
+        y: (clientY - rect.top) * (canvas.height / rect.height)
+      };
+    };
+
+    var start = function(ev) {
+      ev.preventDefault();
+      pad.drawing = true;
+      var pos = getPos(ev);
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y);
+    };
+    var move = function(ev) {
+      if (!pad.drawing) return;
+      ev.preventDefault();
+      var pos = getPos(ev);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+      pad.hasInk = true;
+    };
+    var stop = function() {
+      pad.drawing = false;
+    };
+
+    canvas.onmousedown = start;
+    canvas.onmousemove = move;
+    canvas.onmouseup = stop;
+    canvas.onmouseleave = stop;
+    canvas.ontouchstart = start;
+    canvas.ontouchmove = move;
+    canvas.ontouchend = stop;
+  }
+
+  window.clearSignaturePad = function(key) {
+    var pad = state.sigPads[key];
+    if (!pad || !pad.ctx || !pad.canvas) return;
+    pad.ctx.clearRect(0, 0, pad.canvas.width, pad.canvas.height);
+    pad.hasInk = false;
+  };
+
+  function isSignaturePadEmpty(key) {
+    var pad = state.sigPads[key];
+    return !pad || !pad.hasInk;
+  }
+
+  function getSignaturePadDataUrl(key) {
+    var pad = state.sigPads[key];
+    if (!pad || !pad.canvas) return '';
+    return pad.canvas.toDataURL('image/png');
+  }
+
+  /* ========================================================================
+     UTILIDADES VARIAS
+     ======================================================================== */
+
+  function compressImageFile(file, maxDim, quality, callback) {
+    var reader = new FileReader();
+    reader.onload = function(e) {
+      var img = new Image();
+      img.onload = function() {
+        var w = img.width;
+        var h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w >= h) {
+            h = Math.round(h * (maxDim / w));
+            w = maxDim;
+          } else {
+            w = Math.round(w * (maxDim / h));
+            h = maxDim;
+          }
+        }
+        var c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        callback(c.toDataURL('image/jpeg', quality));
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function refreshDataQuiet() {
+    google.script.run
+      .withSuccessHandler(function(res) {
+        state.data = res;
+        updateSidebarCounters();
+        renderAllViews();
+      })
+      .getInitialData(false);
+  }
+
+  function findRendicion(id) {
+    if (!state.data || !state.data.rendiciones) return null;
+    return state.data.rendiciones.find(function(r) { return r.idInformeRend === id; }) || null;
+  }
+
+  function findWorker(rut) {
+    if (!state.data || !state.data.catalogos) return null;
+    return (state.data.catalogos.trabajadores || []).find(function(w) { return String(w.rut) === String(rut); }) || null;
+  }
+
+  function findProductoByCodigo(cod) {
+    if (!state.data || !state.data.catalogos) return null;
+    return (state.data.catalogos.productosCompact || []).find(function(p) { return String(p[0]) === String(cod); }) || null;
+  }
+
+  function resolveImgDisplayUrl(val) {
+    if (!val) return '';
+    var s = String(val).trim();
+    if (s.indexOf('data:image') === 0) return s;
+    var m = s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+    if (m && m[1]) return 'https://lh3.googleusercontent.com/d/' + m[1];
+    if (s.indexOf('http') === 0) return s;
+    return '';
+  }
+
+  function renderEstadoBadge(est) {
+    var e = String(est || 'BORRADOR').toUpperCase();
+    if (e === 'APROBADO') {
+      return '<span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase tracking-wider bg-[#2E7D5B]/15 text-[#2E7D5B] border border-[#2E7D5B]/30">APROBADO</span>';
+    }
+    if (e === 'RECHAZADO') {
+      return '<span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase tracking-wider bg-rose-600/15 text-rose-500 border border-rose-500/30">RECHAZADO</span>';
+    }
+    if (e === 'PENDIENTE DE APROBACIÓN') {
+      return '<span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase tracking-wider bg-[#E88700]/15 text-[#E88700] border border-[#E88700]/30">PENDIENTE</span>';
+    }
+    return '<span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase tracking-wider bg-[#3B6E8C]/15 text-[#3B6E8C] border border-[#3B6E8C]/30">' + escapeHtml(e) + '</span>';
+  }
+
+  function renderBodegaBadge(est) {
+    var e = String(est || 'PENDIENTE').toUpperCase();
+    if (e === 'RECEPCIONADO') {
+      return '<span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase bg-[#2E7D5B]/15 text-[#2E7D5B] border border-[#2E7D5B]/30">RECEPCIONADO</span>';
+    }
+    if (e === 'CON OBSERVACIÓN') {
+      return '<span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase bg-rose-600/15 text-rose-500 border border-rose-500/30">CON OBSERVACIÓN</span>';
+    }
+    return '<span class="px-2 py-0.5 rounded-[3px] text-[10px] font-bold uppercase bg-[#E88700]/15 text-[#E88700] border border-[#E88700]/30">PENDIENTE</span>';
+  }
+
+  function fmtCL(val) {
+    var n = Math.round(Number(val || 0));
+    return '$ ' + n.toLocaleString('es-CL');
+  }
+
+  function formatRutSimple(rut) {
+    var s = String(rut || '').trim();
+    if (s.length < 2) return s;
+    return s.slice(0, -1) + '-' + s.slice(-1);
+  }
+
+  function todayInputStr() {
+    var d = new Date();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    return d.getFullYear() + '-' + m + '-' + day;
+  }
+
+  function todayCLStr() {
+    var d = new Date();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    return day + '/' + m + '/' + d.getFullYear();
+  }
+
+  function inputDateToCL(val) {
+    if (!val) return todayCLStr();
+    var p = val.split('-');
+    if (p.length !== 3) return val;
+    return p[2] + '/' + p[1] + '/' + p[0];
+  }
+
+  function clDateToInputStr(val) {
+    if (!val) return '';
+    var p = String(val).trim().split('/');
+    if (p.length !== 3) return '';
+    return p[2] + '-' + p[1].padStart(2, '0') + '-' + p[0].padStart(2, '0');
+  }
+
+  function csvCell(v) {
+    return '"' + String(v || '').replace(/"/g, '""') + '"';
+  }
+
+  function setText(id, val) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = val;
+  }
+
+  function showLoading(msg) {
+    setText('loadingText', msg || 'Procesando...');
+    document.getElementById('loadingOverlay').classList.remove('hidden');
+  }
+
+  function hideLoading() {
+    document.getElementById('loadingOverlay').classList.add('hidden');
+  }
+
+  var toastTimer = null;
+  function showToast(msg, isError) {
+    var toast = document.getElementById('copyToast');
+    var msgEl = document.getElementById('copyToastMsg');
+    if (!toast || !msgEl) return;
+    msgEl.textContent = msg;
+    toast.className = 'fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-[4px] text-white text-xs font-semibold border border-white/10 shadow-lg no-print ' + (isError ? 'bg-rose-600' : 'bg-[#2E7D5B]');
+    toast.classList.remove('hidden');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function() {
+      toast.classList.add('hidden');
+    }, 2800);
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function escapeJs(str) {
+    return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  }
+})();
+</script>

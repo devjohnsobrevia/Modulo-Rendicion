@@ -1,0 +1,260 @@
+<style>
+  :root {
+    --neumann-orange: #E88700;
+    --neumann-orange-hover: #D07700;
+    --neumann-steel: #3B6E8C;
+    --neumann-control: #2E7D5B;
+
+    /* Modo Claro Editorial */
+    --bg-canvas: #FFFFFF;
+    --bg-surface: #F4F5F7;
+    --bg-elevated: #FFFFFF;
+    --border-subtle: #E2E5E9;
+    --text-primary: #14171A;
+    --text-secondary: #4B5563;
+    --accent-tint: #FFF6E8;
+  }
+
+  html.dark {
+    /* Modo Oscuro Ejecutivo */
+    --bg-canvas: #0D0D0D;
+    --bg-surface: #1C1F22;
+    --bg-elevated: #24282C;
+    --border-subtle: #2E3338;
+    --text-primary: #FFFFFF;
+    --text-secondary: #D1D5DB;
+    --accent-tint: rgba(232, 135, 0, 0.14);
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  }
+
+  .neumann-sidebar {
+    background-color: var(--bg-surface);
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .neumann-panel {
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+  }
+
+  html.dark .neumann-panel {
+    background-color: var(--bg-surface);
+  }
+
+  .neumann-subpanel {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+  }
+
+  html.dark .neumann-subpanel {
+    background-color: var(--bg-elevated);
+  }
+
+  .kpi-card {
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-top: 2px solid var(--border-subtle);
+    border-radius: 4px;
+    transition: border-color 0.15s ease;
+  }
+
+  html.dark .kpi-card {
+    background-color: var(--bg-surface);
+  }
+
+  .kpi-card.kpi-primary {
+    border-top: 3px solid var(--neumann-orange);
+  }
+
+  .kpi-card:hover {
+    border-color: rgba(232, 135, 0, 0.55);
+  }
+
+  .kpi-value {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(1.1rem, 1.42vw, 1.45rem);
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .num-cell {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
+  .neumann-input {
+    width: 100%;
+    background-color: #FFFFFF;
+    border: 1px solid #E2E5E9;
+    color: #14171A;
+    border-radius: 4px;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  html.dark .neumann-input {
+    background-color: #0D0D0D;
+    border-color: #2E3338;
+    color: #FFFFFF;
+  }
+
+  html.dark .neumann-input option {
+    background-color: #1C1F22;
+    color: #FFFFFF;
+  }
+
+  .neumann-input:focus {
+    outline: none;
+    border-color: #E88700;
+    box-shadow: 0 0 0 2px rgba(232, 135, 0, 0.22);
+  }
+
+  .neumann-input:disabled,
+  .neumann-input[readonly] {
+    background-color: #F4F5F7;
+    color: #4B5563;
+    cursor: not-allowed;
+  }
+
+  html.dark .neumann-input:disabled,
+  html.dark .neumann-input[readonly] {
+    background-color: #16181B;
+    color: #9CA3AF;
+  }
+
+  .btn-primary {
+    background-color: #E88700;
+    color: #FFFFFF;
+    border: 1px solid #E88700;
+    border-radius: 4px;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background-color: #D07700;
+    border-color: #D07700;
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .btn-secondary {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  html.dark .btn-secondary {
+    background-color: var(--bg-elevated);
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    border-color: #E88700;
+  }
+
+  .neumann-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-secondary);
+    margin-bottom: 0.375rem;
+  }
+
+  .autocomplete-list {
+    position: absolute;
+    z-index: 40;
+    left: 0;
+    right: 0;
+    top: calc(100% + 2px);
+    max-height: 240px;
+    overflow-y: auto;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.28);
+  }
+
+  .autocomplete-item {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.75rem;
+    cursor: pointer;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .autocomplete-item:last-child {
+    border-bottom: none;
+  }
+
+  .autocomplete-item:hover {
+    background-color: var(--accent-tint);
+  }
+
+  .signature-pad {
+    background-color: #FFFFFF;
+    border: 1px dashed #9CA3AF;
+    border-radius: 4px;
+    touch-action: none;
+    cursor: crosshair;
+  }
+
+  .table-scroll {
+    overflow-x: auto;
+  }
+
+  .print-only {
+    display: none;
+  }
+
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+
+  @media print {
+    .no-print {
+      display: none !important;
+    }
+
+    .print-only {
+      display: block !important;
+    }
+
+    body {
+      background: #FFFFFF !important;
+      color: #14171A !important;
+    }
+
+    .neumann-panel,
+    .kpi-card,
+    .neumann-subpanel {
+      background: #FFFFFF !important;
+      color: #14171A !important;
+      border: 1px solid #CBD5E1 !important;
+    }
+
+    .table-scroll {
+      overflow: visible !important;
+    }
+  }
+</style>
